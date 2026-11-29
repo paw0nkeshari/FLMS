@@ -1,0 +1,6 @@
+{
+  "name": "FLMS",
+  "description": "Field Lead Management System for loan origination, lead pipeline tracking, field tasks, KYC capture, and financial calculators.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

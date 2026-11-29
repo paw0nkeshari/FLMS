@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="live_photos" path="live_photos/" />
+    <files-path name="kyc_docs" path="kyc_docs/" />
+    <files-path name="profile_photos" path="profile_photos/" />
+    <files-path name="reports" path="reports/" />
+    <cache-path name="camera_cache" path="camera_cache/" />
+</paths>

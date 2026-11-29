@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FLMS Admin Control Panel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./assets/admin.css" />
+  <script>
+    (function (l) {
+      if (l.search[1] === "/") {
+        var decoded = l.search.slice(1).split("&").map(function (s) {
+          return s.replace(/~and~/g, "&");
+        }).join("?");
+        window.history.replaceState(null, null, l.pathname.slice(0, -1) + decoded + l.hash);
+      }
+    }(window.location));
+  </script>
+</head>
+<body>
+
+  <!-- LOGIN VIEW -->
+  <section id="loginShell" class="login-shell">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-mark">FLMS</div>
+        <div>
+          <h1 style="font-size:20px;font-weight:800;color:var(--brand-purple-dark);">FLMS Admin Control Panel</h1>
+          <p style="font-size:12.5px;color:var(--text-muted);">Enterprise RBAC · Permissions · Audit · Operations</p>
+        </div>
+      </div>
+      <p style="font-size:13.5px;color:var(--text-secondary);margin-bottom:20px;">
+        Sign in with your authorized Administrator, Executive (CEO/COO), Branch Manager, or Credit Officer Google account. All access is verified in real time against shared Firestore security rules.
+      </p>
+      <button id="btnGoogleSignIn" type="button" class="btn btn-primary" style="width:100%;height:46px;font-size:14.5px;">
+        Sign in with Google
+      </button>
+      <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-muted);">
+        <span>Shared DB: <code>ai-studio-android-flms...</code></span>
+        <a href="../" style="color:var(--brand-purple);font-weight:700;text-decoration:none;">Staff Web App &rarr;</a>
+      </div>
+      <div id="authError" class="error-banner hidden"></div>
+    </div>
+  </section>
+
+  <!-- ADMIN CONTROL PANEL SHELL -->
+  <div id="adminShell" class="admin-layout hidden">
+    <aside id="sidebarNav" class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-mark" style="width:38px;height:38px;font-size:13px;">FLMS</div>
+        <div>
+          <div style="font-weight:800;font-size:14px;">FLMS Admin</div>
+          <div style="font-size:11px;opacity:0.75;">Control Center</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">Overview</div>
+        <button class="nav-item active" data-section="dashboard" data-perm="dashboard.view">
+          <span>Master Dashboard</span>
+        </button>
+
+        <div class="nav-section-label">Operations</div>
+        <button class="nav-item" data-section="leads" data-perm="leads.view">
+          <span>Lead Management</span>
+          <span id="navLeadsCount" class="nav-count">0</span>
+        </button>
+        <button class="nav-item" data-section="kyc" data-perm="kyc.review">
+          <span>KYC Verification</span>
+          <span id="navKycCount" class="nav-count">0</span>
+        </button>
+        <button class="nav-item" data-section="reports" data-perm="reports.view">
+          <span>Reports &amp; Analytics</span>
+        </button>
+
+        <div class="nav-section-label">Access &amp; Organization</div>
+        <button class="nav-item" data-section="employees" data-perm="employees.manage">
+          <span>Employees &amp; Invites</span>
+          <span id="navEmpCount" class="nav-count">0</span>
+        </button>
+        <button class="nav-item" data-section="roles" data-perm="permissions.manage">
+          <span>Role Management</span>
+        </button>
+        <button class="nav-item" data-section="permissions" data-perm="permissions.manage">
+          <span>Permission Control</span>
+        </button>
+        <button class="nav-item" data-section="branches" data-perm="branches.manage">
+          <span>Branches &amp; Areas</span>
+        </button>
+
+        <div class="nav-section-label">Governance</div>
+        <button class="nav-item" data-section="audit" data-perm="audit.view">
+          <span>Audit &amp; Security</span>
+        </button>
+        <button class="nav-item" data-section="settings" data-perm="settings.manage">
+          <span>System Settings</span>
+        </button>
+      </nav>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-title-group">
+          <button id="btnMobileMenu" type="button" class="btn btn-outline btn-sm mobile-menu-btn">Menu</button>
+          <h2 id="topbarSectionTitle">Master Executive Dashboard</h2>
+        </div>
+        <div class="topbar-meta">
+          <span id="connStatusPill" class="status-pill">Live Sync</span>
+          <span id="adminUserPill" class="status-pill"></span>
+          <a href="../" class="btn btn-outline btn-sm" style="text-decoration:none;">Staff Web App</a>
+          <button id="btnSignOut" type="button" class="btn btn-danger btn-sm">Sign Out</button>
+        </div>
+      </header>
+
+      <main id="adminMainContent" class="content-wrap"></main>
+    </div>
+  </div>
+
+  <!-- GENERIC ADMIN MODAL -->
+  <div id="adminModalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <h3 id="adminModalTitle" style="font-size:16px;font-weight:800;color:var(--brand-purple-dark);">Details</h3>
+        <button id="btnCloseAdminModal" type="button" class="btn btn-outline btn-sm">Close</button>
+      </div>
+      <div id="adminModalBody"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="./assets/admin-app.js"></script>
+</body>
+</html>

@@ -1,0 +1,776 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function userExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return !userExists() ||
+             !('status' in userData()) ||
+             userData().status == 'ACTIVE';
+    }
+
+    function isAdminRoleWithUser(uExists, uData) {
+      return exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (uExists && uData.role == 'ADMIN') ||
+        ('email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         'email' in request.auth.token &&
+         request.auth.token.email == 'pawankeshari1999@gmail.com');
+    }
+
+    function isAdminRoleOnly() {
+      return isAdminRoleWithUser(userExists(), userExists() ? userData() : {});
+    }
+
+    function isAdmin() {
+      return isSignedIn() && isActiveUser() && isAdminRoleOnly();
+    }
+
+    function isGlobalManagerOrAdmin() {
+      return isSignedIn() && isActiveUser() && (
+        isAdminRoleOnly() ||
+        (userExists() && userData().role in ['COO', 'CEO', 'ADMIN'])
+      );
+    }
+
+    function isBranchScopedManager() {
+      return isSignedIn() &&
+             isActiveUser() &&
+             userExists() &&
+             userData().role in ['BM', 'CPA'];
+    }
+
+    function isManagerOrAdmin() {
+      return isGlobalManagerOrAdmin() || isBranchScopedManager();
+    }
+
+    function canAccessBranch(branchId) {
+      return isGlobalManagerOrAdmin() || (
+        isBranchScopedManager() &&
+        userData().branchId == branchId
+      );
+    }
+
+    // Centralized Feature Kill-Switch & User Override Enforcement
+    function isFeatureEnabled(permKey) {
+      return !exists(/databases/$(database)/documents/permission_catalog/$(permKey)) ||
+             get(/databases/$(database)/documents/permission_catalog/$(permKey)).data.featureEnabled == true;
+    }
+
+    function isPermAllowed(entry, action) {
+      return entry.effect == 'ALLOW' &&
+        (!('actions' in entry) || !(action in entry.actions) || entry.actions[action] == true);
+    }
+
+    function checkRolePermission(role, permKey, action, defaultAllowed) {
+      return role != '' &&
+        exists(/databases/$(database)/documents/role_permissions/$(role)) &&
+        permKey in get(/databases/$(database)/documents/role_permissions/$(role)).data.permissions
+          ? isPermAllowed(get(/databases/$(database)/documents/role_permissions/$(role)).data.permissions[permKey], action)
+          : defaultAllowed;
+    }
+
+    function hasPermWithRole(isAdm, role, permKey, action, defaultAllowed) {
+      return isAdm || (
+        isFeatureEnabled(permKey) && (
+          exists(/databases/$(database)/documents/user_permissions/$(request.auth.uid)) &&
+          permKey in get(/databases/$(database)/documents/user_permissions/$(request.auth.uid)).data.overrides
+            ? isPermAllowed(get(/databases/$(database)/documents/user_permissions/$(request.auth.uid)).data.overrides[permKey], action)
+            : checkRolePermission(role, permKey, action, defaultAllowed)
+        )
+      );
+    }
+
+    function hasPermissionOverrideOrDefault(permKey, action, defaultAllowed) {
+      let uExists = userExists();
+      let uData = uExists ? userData() : {};
+      return hasPermWithRole(
+        isAdminRoleWithUser(uExists, uData),
+        uExists ? uData.role : '',
+        permKey,
+        action,
+        defaultAllowed
+      );
+    }
+
+    // --- VALIDATION HELPERS ---
+    function isValidEmployeeProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.employeeId is string && data.employeeId.size() >= 2 && data.employeeId.size() <= 32 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 20)) &&
+             data.role in ['RM', 'LO', 'BM', 'CPA', 'COO', 'CEO', 'ADMIN'] &&
+             data.designation is string && data.designation.size() >= 2 && data.designation.size() <= 80 &&
+             data.branchId is string && data.branchId.size() >= 1 && data.branchId.size() <= 64 &&
+             data.branchName is string && data.branchName.size() >= 1 && data.branchName.size() <= 100 &&
+             (!('area' in data) || (data.area is string && data.area.size() <= 100)) &&
+             data.reportsTo is string && data.reportsTo.size() >= 1 && data.reportsTo.size() <= 100 &&
+             (!('reportsToUid' in data) || (data.reportsToUid is string && data.reportsToUid.size() <= 128)) &&
+             (!('status' in data) || data.status in ['ACTIVE', 'INACTIVE', 'INVITED']) &&
+             (!('joiningDate' in data) || (data.joiningDate is string && data.joiningDate.size() <= 32)) &&
+             data.monthlyTarget is int && data.monthlyTarget >= 0 && data.monthlyTarget <= 5000 &&
+             (!('monthlyVolumeTarget' in data) || (data.monthlyVolumeTarget is int && data.monthlyVolumeTarget >= 0 && data.monthlyVolumeTarget <= 5000000000)) &&
+             data.biometricEnabled is bool &&
+             data.notificationsEnabled is bool &&
+             data.darkThemeEnabled is bool &&
+             (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 200000)) &&
+             (!('photoLocalPath' in data) || (data.photoLocalPath is string && data.photoLocalPath.size() <= 300)) &&
+             (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+             (!('invitedBy' in data) || (data.invitedBy is string && data.invitedBy.size() <= 128)) &&
+             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+             (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function hasValidVerifiedInvite(data) {
+      return 'inviteId' in data &&
+             isValidId(data.inviteId) &&
+             exists(/databases/$(database)/documents/employee_invites/$(data.inviteId)) &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
+             get(/databases/$(database)/documents/employee_invites/$(data.inviteId)).data.email == request.auth.token.email.lower() &&
+             get(/databases/$(database)/documents/employee_invites/$(data.inviteId)).data.status == 'INVITED' &&
+             get(/databases/$(database)/documents/employee_invites/$(data.inviteId)).data.role == data.role;
+    }
+
+    function isValidBranchConfig(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+             data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+             data.state is string && data.state.size() >= 1 && data.state.size() <= 80 &&
+             (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128)) &&
+             (!('managerName' in data) || (data.managerName is string && data.managerName.size() <= 100)) &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidAreaConfig(data) {
+      return data.branchId is string && data.branchId.size() >= 1 && data.branchId.size() <= 64 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.pinCode is string && data.pinCode.size() >= 4 && data.pinCode.size() <= 12 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidLoanCatalogItem(data) {
+      return data.productType is string && data.productType.size() >= 1 && data.productType.size() <= 80 &&
+             data.productCategory is string && data.productCategory.size() >= 1 && data.productCategory.size() <= 80 &&
+             data.product is string && data.product.size() >= 1 && data.product.size() <= 100 &&
+             data.productCode is string && data.productCode.size() >= 1 && data.productCode.size() <= 16 &&
+             data.purpose is string && data.purpose.size() >= 1 && data.purpose.size() <= 100 &&
+             data.subPurpose is string && data.subPurpose.size() >= 1 && data.subPurpose.size() <= 100 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidDsaPartner(data) {
+      return data.dsaCode is string && data.dsaCode.size() >= 2 && data.dsaCode.size() <= 32 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 &&
+             data.branchId is string && data.branchId.size() >= 1 && data.branchId.size() <= 64 &&
+             data.branchName is string && data.branchName.size() >= 1 && data.branchName.size() <= 100 &&
+             data.commissionRatePercent is number && data.commissionRatePercent >= 0 && data.commissionRatePercent <= 20 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidLead(data) {
+      return data.leadNumber is string && data.leadNumber.size() >= 4 && data.leadNumber.size() <= 32 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.ownerName is string && data.ownerName.size() >= 1 &&
+             data.branchId is string && data.branchId.size() >= 1 &&
+             data.branchName is string && data.branchName.size() >= 1 &&
+             data.area is string && data.area.size() >= 1 &&
+             (!('dsaId' in data) || data.dsaId is string) &&
+             data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
+             data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 15 &&
+             (!('panNumber' in data) || (data.panNumber is string && data.panNumber.size() <= 16)) &&
+             data.entityType is string && data.premisesType is string && data.businessLocation is string &&
+             data.addressLine is string && data.addressLine.size() >= 3 &&
+             data.pinCode is string && data.pinCode.size() == 6 &&
+             data.city is string && data.state is string && data.district is string &&
+             data.productType is string && data.productCategory is string && data.product is string &&
+             data.productCode is string && data.purpose is string && data.subPurpose is string &&
+             data.loanAmount is int && data.loanAmount >= 10000 && data.loanAmount <= 500000000 &&
+             (!('sanctionedAmount' in data) || (data.sanctionedAmount is int && data.sanctionedAmount >= 0 && data.sanctionedAmount <= 500000000)) &&
+             (!('disbursedAmount' in data) || (data.disbursedAmount is int && data.disbursedAmount >= 0 && data.disbursedAmount <= 500000000)) &&
+             (!('disbursedAt' in data) || (data.disbursedAt is timestamp && data.disbursedAt <= request.time)) &&
+             (!('dsaCommissionPercent' in data) || (data.dsaCommissionPercent is number && data.dsaCommissionPercent >= 0 && data.dsaCommissionPercent <= 20)) &&
+             (!('dsaCommissionAmount' in data) || (data.dsaCommissionAmount is int && data.dsaCommissionAmount >= 0 && data.dsaCommissionAmount <= 50000000)) &&
+             (!('dsaPayoutStatus' in data) || data.dsaPayoutStatus in ['NOT_APPLICABLE', 'PENDING', 'APPROVED', 'PAID']) &&
+             data.status in ['NEW', 'CONTACTED', 'INTERESTED', 'DOCUMENTS', 'UNDERWRITING', 'APPROVED', 'DISBURSED', 'REJECTED'] &&
+             (!('lastRemark' in data) || (data.lastRemark is string && data.lastRemark.size() <= 400)) &&
+             data.kycConsentGiven is bool &&
+             data.syncStatus in ['SYNCED', 'PENDING_SYNC'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLeadHistory(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.type in ['CREATED', 'STATUS_CHANGE', 'FOLLOW_UP', 'CALCULATOR_ATTACHED', 'CALL_LOG', 'WHATSAPP_LOG', 'KYC_REVIEW', 'REASSIGNED', 'DISBURSEMENT', 'SITE_VISIT', 'PAN_UNMASKED', 'BULK_REJECTED', 'BULK_REASSIGNED'] &&
+             data.status in ['NEW', 'CONTACTED', 'INTERESTED', 'DOCUMENTS', 'UNDERWRITING', 'APPROVED', 'DISBURSED', 'REJECTED'] &&
+             data.remark is string && data.remark.size() >= 1 && data.remark.size() <= 400 &&
+             (!('followUpDateLabel' in data) || (data.followUpDateLabel is string && data.followUpDateLabel.size() <= 80)) &&
+             (!('followUpType' in data) || (data.followUpType is string && data.followUpType.size() <= 32)) &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidLeadDocument(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.docType in ['LIVE_PROFILE_PHOTO', 'LIVE_BUSINESS_PHOTO', 'PAN_CARD', 'AADHAAR_FRONT', 'AADHAAR_BACK', 'ADDRESS_PROOF'] &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+             data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 80 &&
+             data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 5242880 &&
+             data.localPath is string && data.localPath.size() >= 1 && data.localPath.size() <= 300 &&
+             data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 300 &&
+             data.checksumSha256 is string && data.checksumSha256.size() >= 16 && data.checksumSha256.size() <= 128 &&
+             (!('previewBase64' in data) || (data.previewBase64 is string && data.previewBase64.size() <= 200000)) &&
+             (!('verificationStatus' in data) || data.verificationStatus in ['PENDING', 'VERIFIED', 'REJECTED']) &&
+             (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 100)) &&
+             data.consentVerified == true &&
+             data.captureSource in ['CAMERA_ONLY', 'DOCUMENT_PICKER'] &&
+             (!(data.docType in ['LIVE_PROFILE_PHOTO', 'LIVE_BUSINESS_PHOTO']) || data.captureSource == 'CAMERA_ONLY') &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidTask(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.leadId is string && data.leadId.size() <= 128 &&
+             data.leadNumber is string && data.leadNumber.size() <= 32 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+             data.taskType in ['CALL', 'DOCS', 'VISIT', 'KYC', 'SYNC'] &&
+             (!('dueAt' in data) || data.dueAt is timestamp) &&
+             data.dueLabel is string && data.dueLabel.size() >= 1 && data.dueLabel.size() <= 80 &&
+             data.completed is bool &&
+             (!('completedAt' in data) || (data.completedAt is timestamp && data.completedAt <= request.time)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAlert(data) {
+      return data.recipientId is string && data.recipientId.size() >= 1 && data.recipientId.size() <= 128 &&
+             (!('leadId' in data) || (data.leadId is string && data.leadId.size() <= 128)) &&
+             (!('leadNumber' in data) || (data.leadNumber is string && data.leadNumber.size() <= 32)) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+             data.message is string && data.message.size() >= 2 && data.message.size() <= 400 &&
+             data.alertType in ['STATUS_UPDATE', 'KYC_REJECTED', 'LEAD_ASSIGNED', 'TASK_OVERDUE', 'DISBURSEMENT', 'SYSTEM'] &&
+             data.read is bool &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidAttendance(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 100 &&
+             data.branchId is string && data.branchId.size() >= 1 && data.branchId.size() <= 64 &&
+             data.branchName is string && data.branchName.size() >= 1 && data.branchName.size() <= 100 &&
+             data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.status in ['CHECKED_IN', 'CHECKED_OUT'] &&
+             data.checkInAt is timestamp && data.checkInAt <= request.time &&
+             data.checkInLat is number && data.checkInLng is number &&
+             (!('checkInAccuracyMeters' in data) || data.checkInAccuracyMeters is number) &&
+             (!('checkInAddress' in data) || (data.checkInAddress is string && data.checkInAddress.size() <= 240)) &&
+             (!('checkOutAt' in data) || (data.checkOutAt is timestamp && data.checkOutAt <= request.time)) &&
+             (!('checkOutLat' in data) || data.checkOutLat is number) &&
+             (!('checkOutLng' in data) || data.checkOutLng is number) &&
+             (!('checkOutAddress' in data) || (data.checkOutAddress is string && data.checkOutAddress.size() <= 240)) &&
+             data.visitCount is int && data.visitCount >= 0 && data.visitCount <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSiteVisit(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+             data.leadId is string && data.leadId.size() >= 1 && data.leadId.size() <= 128 &&
+             data.leadNumber is string && data.leadNumber.size() >= 1 && data.leadNumber.size() <= 32 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             data.branchName is string && data.branchName.size() >= 1 && data.branchName.size() <= 100 &&
+             data.latitude is number && data.longitude is number &&
+             (!('accuracyMeters' in data) || data.accuracyMeters is number) &&
+             (!('distanceFromLeadMeters' in data) || (data.distanceFromLeadMeters is int && data.distanceFromLeadMeters >= 0)) &&
+             data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 400 &&
+             data.checkedInAt is timestamp && data.checkedInAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+             data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 64 &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- COLLECTIONS ---
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Backend-verified Admin/Portal access probe (eliminates frontend email hardcoding)
+    match /admin_access/{docId} {
+      allow get: if isManagerOrAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        (isActiveUser() && (isGlobalManagerOrAdmin() || (isBranchScopedManager() && existing().branchId == userData().branchId)))
+      );
+      allow list: if isSignedIn() && isActiveUser() && (
+        isGlobalManagerOrAdmin() ||
+        (isBranchScopedManager() && resource.data.branchId == userData().branchId)
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       (
+                         isAdmin() ||
+                         (incoming().role in ['RM', 'LO'] && (!('status' in incoming()) || incoming().status == 'ACTIVE')) ||
+                         (hasValidVerifiedInvite(incoming()) && (!('status' in incoming()) || incoming().status == 'ACTIVE'))
+                       ) &&
+                       incoming().keys().hasAll(['userId', 'employeeId', 'name', 'email', 'role', 'designation', 'branchId', 'branchName', 'reportsTo', 'monthlyTarget', 'biometricEnabled', 'notificationsEnabled', 'darkThemeEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'employeeId', 'name', 'email', 'mobile', 'role', 'designation', 'branchId', 'branchName', 'area', 'reportsTo', 'reportsToUid', 'status', 'joiningDate', 'monthlyTarget', 'monthlyVolumeTarget', 'biometricEnabled', 'notificationsEnabled', 'darkThemeEnabled', 'photoBase64', 'photoLocalPath', 'fcmToken', 'invitedBy', 'updatedBy', 'inviteId', 'createdAt', 'updatedAt']) &&
+                       isValidEmployeeProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(userId) &&
+                       isValidEmployeeProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() || (
+                           request.auth.uid == userId &&
+                           incoming().role == existing().role &&
+                           incoming().employeeId == existing().employeeId &&
+                           incoming().email == existing().email &&
+                           (!('status' in existing()) ? (!('status' in incoming()) || incoming().status == 'ACTIVE') : incoming().status == existing().status) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mobile', 'designation', 'branchId', 'branchName', 'reportsTo', 'monthlyTarget', 'monthlyVolumeTarget', 'biometricEnabled', 'notificationsEnabled', 'darkThemeEnabled', 'photoBase64', 'photoLocalPath', 'fcmToken', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    // --- CENTRALIZED RBAC, PERMISSIONS, INVITES, AUDIT & SETTINGS ---
+    match /roles/{roleCode} {
+      allow get, list: if isSignedIn() && isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /permission_catalog/{permKey} {
+      allow get, list: if isSignedIn() && isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /role_permissions/{roleCode} {
+      allow get, list: if isSignedIn() && isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /user_permissions/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isManagerOrAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /employee_invites/{inviteId} {
+      allow get: if isAdmin() || (
+        isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        (resource == null || existing().email == request.auth.token.email.lower())
+      );
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        existing().email == request.auth.token.email.lower() &&
+        existing().status == 'INVITED' &&
+        incoming().status == 'CLAIMED' &&
+        incoming().claimedByUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'claimedAt', 'updatedAt'])
+      );
+    }
+
+    match /system_settings/{settingId} {
+      allow get, list: if isSignedIn() && isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get, list: if isSignedIn() && isActiveUser() && (isAdmin() || (userExists() && userData().role in ['COO', 'CEO']));
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       isManagerOrAdmin() &&
+                       isValidId(logId) &&
+                       incoming().actorUid == request.auth.uid &&
+                       isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /auth_events/{eventId} {
+      allow get, list: if isSignedIn() && isActiveUser() && (isAdmin() || (userExists() && userData().role in ['COO', 'CEO']));
+      allow create: if isSignedIn() &&
+                       isValidId(eventId) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
+    // --- CORE BUSINESS COLLECTIONS ---
+    match /branches/{branchId} {
+      allow get: if isSignedIn() && isActiveUser() && isValidId(branchId);
+      allow list: if isSignedIn() && isActiveUser();
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(branchId) &&
+                       hasPermissionOverrideOrDefault('branches.manage', 'create', true) &&
+                       incoming().keys().hasAll(['name', 'code', 'city', 'state', 'active', 'createdAt']) &&
+                       incoming().keys().hasOnly(['name', 'code', 'city', 'state', 'managerUid', 'managerName', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidBranchConfig(incoming());
+      allow update, delete: if isManagerOrAdmin() && hasPermissionOverrideOrDefault('branches.manage', 'edit', true);
+
+      match /areas/{areaId} {
+        allow get: if isSignedIn() && isActiveUser() && isValidId(branchId) && isValidId(areaId);
+        allow list: if isSignedIn() && isActiveUser() && isValidId(branchId);
+        allow create: if isSignedIn() &&
+                         isActiveUser() &&
+                         isValidId(branchId) &&
+                         isValidId(areaId) &&
+                         incoming().branchId == branchId &&
+                         incoming().keys().hasAll(['branchId', 'name', 'pinCode', 'active', 'createdAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'name', 'pinCode', 'active', 'createdAt', 'updatedAt']) &&
+                         isValidAreaConfig(incoming());
+        allow update, delete: if isManagerOrAdmin();
+      }
+    }
+
+    match /loan_catalog/{catalogId} {
+      allow get: if isSignedIn() && isActiveUser() && isValidId(catalogId);
+      allow list: if isSignedIn() && isActiveUser();
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(catalogId) &&
+                       incoming().keys().hasAll(['productType', 'productCategory', 'product', 'productCode', 'purpose', 'subPurpose', 'active', 'createdAt']) &&
+                       incoming().keys().hasOnly(['productType', 'productCategory', 'product', 'productCode', 'purpose', 'subPurpose', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidLoanCatalogItem(incoming());
+      allow update, delete: if isManagerOrAdmin();
+    }
+
+    match /dsa_partners/{dsaId} {
+      allow get: if isSignedIn() && isActiveUser() && isValidId(dsaId);
+      allow list: if isSignedIn() && isActiveUser();
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(dsaId) &&
+                       incoming().keys().hasAll(['dsaCode', 'name', 'mobile', 'branchId', 'branchName', 'commissionRatePercent', 'active', 'createdAt']) &&
+                       incoming().keys().hasOnly(['dsaCode', 'name', 'mobile', 'branchId', 'branchName', 'commissionRatePercent', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidDsaPartner(incoming());
+      allow update, delete: if isManagerOrAdmin();
+    }
+
+    match /counters/{counterId} {
+      allow get: if isSignedIn() && isActiveUser() && counterId == 'lead_sequence';
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       counterId == 'lead_sequence' &&
+                       incoming().keys().hasAll(['nextNumber', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['nextNumber', 'updatedAt']) &&
+                       incoming().nextNumber is int &&
+                       incoming().nextNumber >= 1 &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() &&
+                       isActiveUser() &&
+                       counterId == 'lead_sequence' &&
+                       incoming().keys().hasAll(['nextNumber', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['nextNumber', 'updatedAt']) &&
+                       incoming().nextNumber is int &&
+                       incoming().nextNumber == existing().nextNumber + 1 &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+      allow list, delete: if false;
+    }
+
+    function canUpdateLead() {
+      let uExists = userExists();
+      let uData = uExists ? userData() : {};
+      let isActive = !uExists || !('status' in uData) || uData.status == 'ACTIVE';
+      let isAdm = isAdminRoleWithUser(uExists, uData);
+      let isGlobal = isAdm || (uExists && uData.role in ['COO', 'CEO', 'ADMIN']);
+      let isBranchMgr = uExists && uData.role in ['BM', 'CPA'];
+      let canBranch = isGlobal || (isBranchMgr && uData.branchId == existing().branchId);
+      let role = uExists ? uData.role : '';
+      let isOwnerUpdate = incoming().ownerId == existing().ownerId &&
+                          existing().ownerId == request.auth.uid &&
+                          existing().status != 'REJECTED' &&
+                          (existing().status != 'DISBURSED' || incoming().status == existing().status) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'nextFollowUpAt', 'nextFollowUpLabel', 'nextFollowUpType', 'lastRemark',
+                            'attachedEmiAmount', 'attachedInterestRate', 'attachedTenureMonths', 'attachedFoirPercent',
+                            'syncStatus', 'panNumber',
+                            'sanctionedAmount', 'disbursedAmount', 'disbursedAt',
+                            'dsaCommissionPercent', 'dsaCommissionAmount', 'dsaPayoutStatus',
+                            'updatedAt'
+                          ]);
+      let isManagerUpdate = canBranch && (
+        incoming().ownerId == existing().ownerId ||
+        hasPermWithRole(isAdm, role, 'leads.reassign', 'edit', true)
+      );
+      return isActive && (
+        isAdm || (
+          (isOwnerUpdate || isManagerUpdate) &&
+          hasPermWithRole(isAdm, role, 'leads.edit', 'edit', true)
+        )
+      );
+    }
+
+    match /leads/{leadId} {
+      allow get: if isSignedIn() && isActiveUser() && isValidId(leadId) && (
+        existing().ownerId == request.auth.uid ||
+        canAccessBranch(existing().branchId)
+      );
+      allow list: if isSignedIn() && isActiveUser() && (
+        resource.data.ownerId == request.auth.uid ||
+        canAccessBranch(resource.data.branchId)
+      );
+
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(leadId) &&
+                       hasPermissionOverrideOrDefault('leads.create', 'create', true) &&
+                       isValidLead(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasOnly(['leadNumber', 'ownerId', 'ownerName', 'branchId', 'branchName', 'area', 'dsaId', 'customerName', 'mobile', 'panNumber', 'entityType', 'incorporationDate', 'premisesType', 'businessLocation', 'addressLine', 'pinCode', 'city', 'state', 'district', 'latitude', 'longitude', 'gpsAccuracyMeters', 'gpsCapturedAt', 'productType', 'productCategory', 'product', 'productCode', 'purpose', 'subPurpose', 'loanAmount', 'sanctionedAmount', 'disbursedAmount', 'disbursedAt', 'dsaCommissionPercent', 'dsaCommissionAmount', 'dsaPayoutStatus', 'status', 'nextFollowUpAt', 'nextFollowUpLabel', 'nextFollowUpType', 'lastRemark', 'kycConsentGiven', 'kycConsentAt', 'attachedEmiAmount', 'attachedInterestRate', 'attachedTenureMonths', 'attachedFoirPercent', 'syncStatus', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(leadId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().leadNumber == existing().leadNumber &&
+                       canUpdateLead() &&
+                       isValidLead(incoming());
+
+      allow delete: if isAdmin();
+
+      match /history/{historyId} {
+        allow get: if isSignedIn() && isActiveUser() && isValidId(leadId) && isValidId(historyId) && (
+          existing().ownerId == request.auth.uid ||
+          isGlobalManagerOrAdmin() ||
+          (isBranchScopedManager() && get(/databases/$(database)/documents/leads/$(leadId)).data.branchId == userData().branchId)
+        );
+        allow list: if isSignedIn() && isActiveUser() && (
+          resource.data.ownerId == request.auth.uid ||
+          isGlobalManagerOrAdmin() ||
+          (isBranchScopedManager() && get(/databases/$(database)/documents/leads/$(leadId)).data.branchId == userData().branchId)
+        );
+        allow create: if isSignedIn() &&
+                         isActiveUser() &&
+                         isValidId(leadId) &&
+                         isValidId(historyId) &&
+                         isValidLeadHistory(incoming()) &&
+                         incoming().actorId == request.auth.uid &&
+                         incoming().keys().hasAll(['ownerId', 'type', 'status', 'remark', 'actorName', 'actorId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'type', 'status', 'remark', 'followUpDateLabel', 'followUpType', 'actorName', 'actorId', 'createdAt']) &&
+                         exists(/databases/$(database)/documents/leads/$(leadId)) && (
+                           (get(/databases/$(database)/documents/leads/$(leadId)).data.ownerId == request.auth.uid && incoming().ownerId == request.auth.uid) ||
+                           (canAccessBranch(get(/databases/$(database)/documents/leads/$(leadId)).data.branchId) && incoming().ownerId == get(/databases/$(database)/documents/leads/$(leadId)).data.ownerId)
+                         );
+        allow update, delete: if false;
+      }
+
+      match /documents/{docId} {
+        allow get: if isSignedIn() && isActiveUser() && isValidId(leadId) && isValidId(docId) && (
+          existing().ownerId == request.auth.uid ||
+          isGlobalManagerOrAdmin() ||
+          (isBranchScopedManager() && get(/databases/$(database)/documents/leads/$(leadId)).data.branchId == userData().branchId)
+        );
+        allow list: if isSignedIn() && isActiveUser() && (
+          resource.data.ownerId == request.auth.uid ||
+          isGlobalManagerOrAdmin() ||
+          (isBranchScopedManager() && get(/databases/$(database)/documents/leads/$(leadId)).data.branchId == userData().branchId)
+        );
+        allow create: if isSignedIn() &&
+                         isActiveUser() &&
+                         isValidId(leadId) &&
+                         isValidId(docId) &&
+                         isValidLeadDocument(incoming()) &&
+                         incoming().keys().hasAll(['ownerId', 'docType', 'fileName', 'mimeType', 'sizeBytes', 'localPath', 'storagePath', 'checksumSha256', 'consentVerified', 'captureSource', 'createdAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'docType', 'fileName', 'mimeType', 'sizeBytes', 'localPath', 'storagePath', 'checksumSha256', 'previewBase64', 'verificationStatus', 'rejectionReason', 'reviewedBy', 'consentVerified', 'captureSource', 'createdAt', 'updatedAt']) &&
+                         exists(/databases/$(database)/documents/leads/$(leadId)) && (
+                           (get(/databases/$(database)/documents/leads/$(leadId)).data.ownerId == request.auth.uid && incoming().ownerId == request.auth.uid) ||
+                           (canAccessBranch(get(/databases/$(database)/documents/leads/$(leadId)).data.branchId) && incoming().ownerId == get(/databases/$(database)/documents/leads/$(leadId)).data.ownerId)
+                         );
+        allow update: if isSignedIn() &&
+                         isActiveUser() &&
+                         isValidId(leadId) &&
+                         isValidId(docId) &&
+                         isValidLeadDocument(incoming()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().docType == existing().docType &&
+                         incoming().createdAt == existing().createdAt && (
+                           (canAccessBranch(get(/databases/$(database)/documents/leads/$(leadId)).data.branchId) && hasPermissionOverrideOrDefault('kyc.review', 'approve', true)) ||
+                           (
+                             existing().ownerId == request.auth.uid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['fileName', 'mimeType', 'sizeBytes', 'localPath', 'storagePath', 'checksumSha256', 'previewBase64', 'verificationStatus', 'rejectionReason', 'captureSource', 'consentVerified', 'updatedAt'])
+                           )
+                         );
+        allow delete: if isAdmin();
+      }
+    }
+
+    match /tasks/{taskId} {
+      allow get: if isSignedIn() && isActiveUser() && isValidId(taskId) && (existing().ownerId == request.auth.uid || isManagerOrAdmin());
+      allow list: if isSignedIn() && isActiveUser() && (resource.data.ownerId == request.auth.uid || isManagerOrAdmin());
+
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(taskId) &&
+                       isValidTask(incoming()) &&
+                       (incoming().ownerId == request.auth.uid || isManagerOrAdmin()) &&
+                       incoming().keys().hasAll(['ownerId', 'leadId', 'leadNumber', 'customerName', 'title', 'taskType', 'dueLabel', 'completed', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'leadId', 'leadNumber', 'customerName', 'title', 'taskType', 'dueAt', 'dueLabel', 'completed', 'completedAt', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(taskId) &&
+                       isValidTask(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         isManagerOrAdmin() || (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'completedAt', 'dueAt', 'dueLabel', 'title', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isActiveUser() && isValidId(taskId) && (existing().ownerId == request.auth.uid || isManagerOrAdmin());
+    }
+
+    match /alerts/{alertId} {
+      allow get: if isSignedIn() && isActiveUser() && isValidId(alertId) && (existing().recipientId == request.auth.uid || isManagerOrAdmin());
+      allow list: if isSignedIn() && isActiveUser() && (resource.data.recipientId == request.auth.uid || isManagerOrAdmin());
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(alertId) &&
+                       isValidAlert(incoming()) &&
+                       (incoming().recipientId == request.auth.uid || isManagerOrAdmin()) &&
+                       incoming().keys().hasAll(['recipientId', 'title', 'message', 'alertType', 'read', 'actorName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['recipientId', 'leadId', 'leadNumber', 'title', 'message', 'alertType', 'read', 'actorName', 'createdAt']);
+      allow update: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(alertId) &&
+                       isValidAlert(incoming()) &&
+                       incoming().recipientId == existing().recipientId &&
+                       incoming().createdAt == existing().createdAt && (
+                         isManagerOrAdmin() || (
+                           existing().recipientId == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isActiveUser() && isValidId(alertId) && (existing().recipientId == request.auth.uid || isManagerOrAdmin());
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isSignedIn() && isActiveUser() && isValidId(attendanceId) && (
+        existing().userId == request.auth.uid ||
+        canAccessBranch(existing().branchId)
+      );
+      allow list: if isSignedIn() && isActiveUser() && (
+        resource.data.userId == request.auth.uid ||
+        canAccessBranch(resource.data.branchId)
+      );
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(attendanceId) &&
+                       hasPermissionOverrideOrDefault('attendance.checkin', 'create', true) &&
+                       isValidAttendance(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'employeeName', 'branchId', 'branchName', 'dateKey', 'status', 'checkInAt', 'checkInLat', 'checkInLng', 'visitCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'employeeName', 'branchId', 'branchName', 'dateKey', 'status', 'checkInAt', 'checkInLat', 'checkInLng', 'checkInAccuracyMeters', 'checkInAddress', 'checkOutAt', 'checkOutLat', 'checkOutLng', 'checkOutAddress', 'visitCount', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(attendanceId) &&
+                       isValidAttendance(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().dateKey == existing().dateKey &&
+                       incoming().createdAt == existing().createdAt && (
+                         canAccessBranch(existing().branchId) || (
+                           existing().userId == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkOutAt', 'checkOutLat', 'checkOutLng', 'checkOutAddress', 'visitCount', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isAdmin();
+    }
+
+    match /site_visits/{visitId} {
+      allow get: if isSignedIn() && isActiveUser() && isValidId(visitId) && (
+        existing().ownerId == request.auth.uid ||
+        isGlobalManagerOrAdmin() ||
+        (isBranchScopedManager() && existing().branchName == userData().branchName)
+      );
+      allow list: if isSignedIn() && isActiveUser() && (
+        resource.data.ownerId == request.auth.uid ||
+        isGlobalManagerOrAdmin() ||
+        (isBranchScopedManager() && resource.data.branchName == userData().branchName)
+      );
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       isValidId(visitId) &&
+                       isValidSiteVisit(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'ownerName', 'leadId', 'leadNumber', 'customerName', 'branchName', 'latitude', 'longitude', 'notes', 'checkedInAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'ownerName', 'leadId', 'leadNumber', 'customerName', 'branchName', 'latitude', 'longitude', 'accuracyMeters', 'distanceFromLeadMeters', 'notes', 'checkedInAt']);
+      allow update, delete: if isAdmin();
+    }
+  }
+}

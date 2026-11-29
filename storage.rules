@@ -1,0 +1,68 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Default deny all unmatched paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         'email' in request.auth.token &&
+         request.auth.token.email == 'pawankeshari1999@gmail.com') ||
+        ('role' in request.auth.token && request.auth.token.role == 'ADMIN')
+      );
+    }
+
+    function isManagerOrAdmin() {
+      return isAdmin() || (
+        isSignedIn() &&
+        'role' in request.auth.token &&
+        request.auth.token.role in ['BM', 'CPA', 'COO', 'CEO', 'ADMIN']
+      );
+    }
+
+    // Lead KYC documents path: leads/{leadId}/documents/{fileName}
+    match /leads/{leadId}/documents/{fileName} {
+      // READ: Allowed ONLY if user is the assigned lead owner OR verified manager/admin.
+      allow read: if isSignedIn() && (
+        isManagerOrAdmin() ||
+        resource.metadata.ownerId == request.auth.uid
+      );
+
+      // CREATE / UPLOAD:
+      // 1. User must be signed in.
+      // 2. File size capped at 5 MB.
+      // 3. MIME type restricted to images and PDFs.
+      // 4. Must attach custom metadata: ownerId matching request.auth.uid.
+      allow create: if isSignedIn() &&
+                    request.resource.size > 0 &&
+                    request.resource.size <= 5 * 1024 * 1024 &&
+                    (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf') &&
+                    request.resource.metadata.ownerId == request.auth.uid;
+
+      // UPDATE / DELETE: Restricted to authorized manager/admin or document owner
+      allow update, delete: if isSignedIn() && (
+        isManagerOrAdmin() ||
+        resource.metadata.ownerId == request.auth.uid
+      );
+    }
+
+    // Officer profile photos: users/{userId}/{fileName}
+    match /users/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isManagerOrAdmin());
+      allow write: if isSignedIn() &&
+                   (request.auth.uid == userId || isAdmin()) &&
+                   request.resource.size > 0 &&
+                   request.resource.size <= 2 * 1024 * 1024 &&
+                   request.resource.contentType.matches('image/.*');
+    }
+  }
+}
