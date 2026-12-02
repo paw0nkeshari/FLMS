@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+  <title>FLMS — Field &amp; Corporate Web App</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../shared/flms-theme.css" />
+  <script>
+    (function (l) {
+      if (l.search[1] === "/") {
+        var decoded = l.search.slice(1).split("&").map(function (s) {
+          return s.replace(/~and~/g, "&");
+        }).join("?");
+        window.history.replaceState(null, null, l.pathname.slice(0, -1) + decoded + l.hash);
+      }
+    }(window.location));
+  </script>
+  <style>
+    .camera-card { background: var(--bg-subtle); border: 1.5px dashed var(--border-strong); border-radius: 14px; padding: 16px; margin-top: 12px; }
+    .doc-preview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 12px; }
+    .doc-preview-item { position: relative; background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 8px; text-align: center; }
+    .doc-preview-item img { width: 100%; height: 92px; object-fit: cover; border-radius: 8px; background: #ece8f4; cursor: pointer; }
+    .doc-preview-tag { font-size: 11px; font-weight: 700; color: var(--brand-purple); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .btn-remove-doc { position: absolute; top: 4px; right: 4px; background: var(--danger-fg); color: #fff; border: none; border-radius: 50%; width: 22px; height: 22px; cursor: pointer; font-weight: 700; }
+  </style>
+</head>
+<body>
+
+  <!-- ENTERPRISE STAFF LOGIN SHELL (Admin-Provisioned Login ID + Password Only) -->
+  <section id="loginShell" class="login-shell">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-mark">FLMS</div>
+        <div>
+          <h1 style="font-size:20px;font-weight:800;color:var(--brand-purple-dark);">FLMS Staff &amp; Corporate</h1>
+          <p style="font-size:12.5px;color:var(--text-muted);">Field Lead Pipeline · Camera KYC · Tasks</p>
+        </div>
+      </div>
+
+      <form id="staffPasswordLoginForm" style="display:flex;flex-direction:column;gap:12px;">
+        <div>
+          <label class="field-label" for="staffLoginIdentifier">FLMS Login ID *</label>
+          <input id="staffLoginIdentifier" class="input" type="text" autocomplete="username" placeholder="e.g., rahul.rm" required />
+        </div>
+        <div>
+          <label class="field-label" for="staffLoginPassword">Password *</label>
+          <div class="password-wrap">
+            <input id="staffLoginPassword" class="input" type="password" autocomplete="current-password" placeholder="Enter your password" required />
+            <button id="btnToggleStaffPw" type="button" class="password-toggle-btn">Show</button>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <button id="btnForgotStaffPw" type="button" style="background:none;border:none;color:var(--brand-purple);font:inherit;font-size:12px;font-weight:700;cursor:pointer;">Forgot Password?</button>
+          <span style="font-size:11px;color:var(--text-muted);">5-min auto sign-out</span>
+        </div>
+        <button id="btnStaffPasswordSignIn" type="submit" class="btn btn-primary" style="width:100%;height:44px;font-size:14px;">
+          Sign In
+        </button>
+      </form>
+
+      <div class="info-banner" style="margin-top:14px;font-size:12px;">
+        Sign in with the FLMS Login ID and temporary password provisioned by your Administrator. First-time temporary passwords expire in 24 hours and must be changed immediately.
+      </div>
+
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-muted);">
+        <span>Shared DB: <code>ai-studio-android-flms...</code></span>
+        <a href="../admin/" style="color:var(--brand-purple);font-weight:700;text-decoration:none;">Admin Panel &rarr;</a>
+      </div>
+      <div id="authInfo" class="info-banner hidden"></div>
+      <div id="authError" class="error-banner hidden"></div>
+    </div>
+  </section>
+
+  <!-- AUTHENTICATED STAFF ENTERPRISE LAYOUT -->
+  <div id="staffShell" class="enterprise-layout hidden">
+    <aside id="sidebarNav" class="sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-brand-group">
+          <div class="brand-mark" style="width:36px;height:36px;font-size:12.5px;">FLMS</div>
+          <div class="brand-text">
+            <div style="font-weight:800;font-size:14px;line-height:1.2;">FLMS Staff</div>
+            <div style="font-size:11px;opacity:0.75;">Corporate Workspace</div>
+          </div>
+        </div>
+        <button id="btnToggleSidebar" type="button" class="sidebar-collapse-btn" title="Collapse or expand navigation">&#9776;</button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">Sales &amp; Pipeline</div>
+        <button class="nav-item active" data-section="leads">
+          <span class="nav-item-inner"><span class="nav-icon">&#9733;</span><span class="nav-label">Leads &amp; Pipeline</span></span>
+          <span id="navMyLeadsCount" class="nav-count">0</span>
+        </button>
+        <button class="nav-item" data-section="kyc">
+          <span class="nav-item-inner"><span class="nav-icon">&#10003;</span><span class="nav-label">KYC &amp; Photos Desk</span></span>
+        </button>
+        <button class="nav-item" data-section="tasks">
+          <span class="nav-item-inner"><span class="nav-icon">&#9745;</span><span class="nav-label">Tasks &amp; Follow-ups</span></span>
+          <span id="navTasksCount" class="nav-count">0</span>
+        </button>
+
+        <div class="nav-section-label">Field Operations</div>
+        <button class="nav-item" data-section="visits">
+          <span class="nav-item-inner"><span class="nav-icon">&#9906;</span><span class="nav-label">Lead Site Visits</span></span>
+        </button>
+        <button class="nav-item" data-section="calculators">
+          <span class="nav-item-inner"><span class="nav-icon">&#9638;</span><span class="nav-label">Loan Calculators</span></span>
+        </button>
+        <button class="nav-item" data-section="alerts">
+          <span class="nav-item-inner"><span class="nav-icon">&#9888;</span><span class="nav-label">Alerts &amp; Overdue</span></span>
+          <span id="navAlertsCount" class="nav-count">0</span>
+        </button>
+
+        <div class="nav-section-label">Account &amp; Governance</div>
+        <button class="nav-item" data-section="profile">
+          <span class="nav-item-inner"><span class="nav-icon">&#9823;</span><span class="nav-label">My Profile &amp; Security</span></span>
+        </button>
+        <a id="sidebarAdminLink" href="../admin/" class="nav-item hidden" style="text-decoration:none;">
+          <span class="nav-item-inner"><span class="nav-icon">&#9881;</span><span class="nav-label">Admin Control Panel</span></span>
+        </a>
+      </nav>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btnMobileMenu" type="button" class="btn btn-outline btn-sm mobile-menu-btn">Menu</button>
+          <div>
+            <div id="topbarBreadcrumb" class="breadcrumbs">FLMS Staff / Leads &amp; Pipeline</div>
+            <h2 id="topbarSectionTitle">Leads &amp; Pipeline</h2>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <input id="globalStaffSearch" class="topbar-search" placeholder="Search leads, customer, PAN, mobile..." />
+          <span id="connPill" class="status-pill">Live Sync</span>
+          <span id="sessionCountdownPill" class="status-pill" title="5-minute inactivity auto sign-out timer">Idle: 5:00</span>
+          <button id="btnStaffAlerts" type="button" class="btn btn-outline btn-sm">Alerts (<span id="staffAlertsCount">0</span>)</button>
+          <button id="btnStaffTopProfile" type="button" class="btn btn-outline btn-sm"><span id="userPill">Officer</span></button>
+          <a id="btnOpenAdminPortal" href="../admin/" class="btn btn-orange btn-sm hidden">Admin Panel</a>
+          <button id="btnSignOut" type="button" class="btn btn-danger btn-sm">Sign Out</button>
+        </div>
+      </header>
+
+      <main class="content-wrap">
+        <section id="sec_leads" class="staff-section">
+          <div class="kpi-grid">
+            <div class="kpi-card"><div class="kpi-label">Active Leads</div><div id="kpiMyLeads" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Pending Leads</div><div id="kpiPending" class="kpi-val" style="color:var(--brand-orange);">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Approved Leads</div><div id="kpiApproved" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Disbursed Volume</div><div id="kpiVolume" class="kpi-val" style="color:var(--brand-terracotta);">₹0</div></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="toolbar">
+              <input id="leadSearch" class="input" style="flex:1;min-width:220px;" placeholder="Filter by lead #, customer, mobile, PAN, branch..." />
+              <select id="leadStatusFilter" class="select">
+                <option value="ALL">All 4 Lead Statuses</option>
+                <option value="OPEN">Open Lead</option>
+                <option value="PENDING">Pending Lead</option>
+                <option value="APPROVED">Approved Lead</option>
+                <option value="REJECTED">Rejected Lead</option>
+              </select>
+              <select id="leadScopeFilter" class="select hidden">
+                <option value="MY">My Leads Only</option>
+                <option value="BRANCH">Branch / Global Leads</option>
+              </select>
+              <button id="btnNewLead" type="button" class="btn btn-orange">+ New Lead (Camera)</button>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Lead #</th><th>Customer / Mobile</th><th>Product &amp; Amounts</th><th>Branch &amp; Geo</th><th>Officer</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody id="leadsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec_kyc" class="staff-section hidden">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3>KYC Document &amp; Photo Verification Desk</h3>
+                <p class="help-text">Review live applicant photos, PAN cards, Aadhaar, and business site verification photos.</p>
+              </div>
+              <select id="kycFilterStatus" style="width:auto;min-width:200px;">
+                <option value="ALL">All Lead Statuses</option>
+                <option value="PENDING" selected>Open &amp; Pending Leads</option>
+                <option value="VERIFIED">Approved Leads</option>
+                <option value="REJECTED">Rejected Leads</option>
+              </select>
+            </div>
+            <div id="kycGalleryGrid" class="grid-3"></div>
+          </div>
+        </section>
+
+        <section id="sec_tasks" class="staff-section hidden">
+          <div class="kpi-grid">
+            <div class="kpi-card"><div class="kpi-label">Total Tasks</div><div id="kpiTasksTotal" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Open / In Progress</div><div id="kpiTasksActive" class="kpi-val" style="color:var(--brand-orange);">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Completed</div><div id="kpiTasksDone" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Overdue</div><div id="kpiTasksOverdue" class="kpi-val" style="color:var(--danger-fg);">0</div></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3>Operational Tasks &amp; Follow-ups</h3>
+                <p class="help-text">Create, track, prioritize, complete, and reassign tasks synced live with Admin and Android.</p>
+              </div>
+              <button id="btnNewTask" type="button" class="btn btn-orange">+ Create Task</button>
+            </div>
+            <div class="toolbar">
+              <input id="taskSearch" class="input" style="flex:1;min-width:200px;" placeholder="Search task title, notes, assignee, branch..." />
+              <select id="taskStatusFilter">
+                <option value="ALL">All Statuses</option>
+                <option value="OPEN">OPEN</option>
+                <option value="IN_PROGRESS">IN_PROGRESS</option>
+                <option value="COMPLETED">COMPLETED</option>
+                <option value="OVERDUE">OVERDUE ONLY</option>
+              </select>
+              <select id="taskPriorityFilter">
+                <option value="ALL">All Priorities</option>
+                <option value="LOW">LOW</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="HIGH">HIGH</option>
+                <option value="URGENT">URGENT</option>
+              </select>
+              <select id="taskEmpFilter" class="hidden"></select>
+              <select id="taskBranchFilter" class="hidden"></select>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Task</th><th>Assignee &amp; Branch</th><th>Type</th><th>Priority</th><th>Due Date</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody id="tasksTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec_visits" class="staff-section hidden">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3>Customer Site Visit GPS Logger</h3>
+                <p class="help-text">Record verified customer business/residence field inspection coordinates linked to a loan lead.</p>
+              </div>
+            </div>
+            <div class="toolbar">
+              <select id="visitLeadSelect" style="min-width:250px;flex:1;"></select>
+              <input id="visitNotesInput" class="input" style="min-width:240px;flex:2;" placeholder="Site inspection notes (shop status, stock observed, applicant met)..." />
+              <button id="btnLogSiteVisit" type="button" class="btn btn-primary">Log Site Visit (GPS)</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Lead / Customer</th><th>GPS Coordinates</th><th>Visit Notes</th><th>Timestamp</th></tr></thead>
+                <tbody id="siteVisitsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec_calculators" class="staff-section hidden">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3>Loan EMI, FOIR &amp; Eligibility Calculators</h3>
+                <p class="help-text">Compute instant loan terms and attach estimates directly to a customer lead.</p>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <select id="calcAttachLeadSelect" style="width:auto;min-width:240px;"></select>
+                <button id="btnAttachCalcToLead" type="button" class="btn btn-primary btn-sm">Attach Estimate to Lead</button>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="panel-card" style="background:var(--bg-subtle);margin-bottom:0;">
+                <h4 style="color:var(--brand-purple-dark);margin-bottom:10px;">Standard EMI Calculator</h4>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <div><label class="field-label">Loan Amount (₹)</label><input id="calcLoanAmt" class="input" type="number" value="1000000" /></div>
+                  <div><label class="field-label">Interest Rate (% p.a.)</label><input id="calcRate" class="input" type="number" step="0.1" value="14.5" /></div>
+                  <div><label class="field-label">Tenure (Months)</label><input id="calcTenure" class="input" type="number" value="36" /></div>
+                  <button id="btnComputeEmi" type="button" class="btn btn-primary">Calculate Monthly EMI</button>
+                </div>
+                <div id="calcEmiResult" class="info-banner">Monthly EMI: <strong>₹34,420</strong> · Total Interest: <strong>₹2,39,120</strong></div>
+              </div>
+              <div class="panel-card" style="background:#FFF8F3;margin-bottom:0;">
+                <h4 style="color:var(--brand-orange);margin-bottom:10px;">FOIR &amp; Loan Eligibility Calculator</h4>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <div><label class="field-label">Net Monthly Income (₹)</label><input id="calcIncome" class="input" type="number" value="85000" /></div>
+                  <div><label class="field-label">Existing Monthly Obligations (₹)</label><input id="calcObligations" class="input" type="number" value="12000" /></div>
+                  <div><label class="field-label">Allowed FOIR Limit (%)</label><input id="calcFoir" class="input" type="number" value="50" /></div>
+                  <button id="btnComputeFoir" type="button" class="btn btn-orange">Compute Eligibility</button>
+                </div>
+                <div id="calcFoirResult" class="warn-banner">Max Eligible EMI: <strong>₹30,500 / mo</strong> · FOIR: <strong>50%</strong></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec_alerts" class="staff-section hidden">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3>Alerts, Overdue Tasks &amp; Follow-ups</h3>
+                <p class="help-text">Real-time notifications, overdue tasks, and lead follow-ups needing attention.</p>
+              </div>
+            </div>
+            <div id="alertsListContainer"></div>
+          </div>
+        </section>
+
+        <section id="sec_profile" class="staff-section hidden">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div><h3>Officer Profile &amp; Assignment</h3></div>
+            </div>
+            <div id="profileDetails" class="grid-3"></div>
+          </div>
+          <div id="profileSecurityPanel"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="newLeadBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <div>
+          <h3 style="color:var(--brand-purple-dark);font-weight:800;">Capture New Field Lead</h3>
+          <p class="help-text">Dynamic Products, Geography &amp; Field Controls · Atomic Lead Sequence · Camera KYC</p>
+        </div>
+        <button id="btnCloseLeadModal" type="button" class="btn btn-outline btn-sm">Close</button>
+      </div>
+      <div class="grid-3" style="margin-bottom:12px;">
+        <div id="wrapNewCustName"><label class="field-label">Customer Name *</label><input id="newCustName" class="input" placeholder="Full legal name" /></div>
+        <div id="wrapNewMobile"><label class="field-label">Mobile Number (10 digits) *</label><input id="newMobile" class="input" maxlength="10" placeholder="9876543210" /></div>
+        <div id="wrapNewPan"><label class="field-label">PAN Number</label><input id="newPan" class="input" maxlength="10" style="text-transform:uppercase;" placeholder="ABCDE1234F" /></div>
+        <div><label class="field-label">Entity Type *</label><select id="newEntityType"></select></div>
+        <div id="wrapNewLoanAmt"><label class="field-label">Loan Amount (INR) *</label><input id="newLoanAmt" class="input" type="number" value="500000" /></div>
+        <div><label class="field-label">Loan Product *</label><select id="newProduct"></select></div>
+        <div id="wrapNewIncorpDate"><label class="field-label">Incorporation / Vintage Date</label><input id="newIncorporationDate" class="input" type="date" /></div>
+        <div id="wrapNewGeoCountry"><label class="field-label">Country</label><select id="newCountrySelect"></select></div>
+        <div id="wrapNewGeoState"><label class="field-label">State *</label><select id="newStateSelect"></select></div>
+        <div id="wrapNewGeoDistrict"><label class="field-label">District *</label><select id="newDistrictSelect"></select></div>
+        <div><label class="field-label">Branch *</label><select id="newBranchSelect"></select></div>
+        <div id="wrapNewGeoArea"><label class="field-label">Configured Area Preset</label><select id="newAreaPreset"></select></div>
+        <div id="wrapNewGeoAreaText"><label class="field-label">Area / Locality *</label><input id="newArea" list="branchAreasDatalist" class="input" placeholder="Area or locality" /><datalist id="branchAreasDatalist"></datalist></div>
+        <div id="wrapNewGeoPin"><label class="field-label">PIN Code (6 digits) *</label><input id="newPinCode" class="input" maxlength="6" placeholder="400069" /></div>
+        <div id="wrapNewGeoCity"><label class="field-label">City *</label><input id="newCity" class="input" placeholder="City" /></div>
+        <div><label class="field-label">Premises Type *</label><select id="newPremisesType"></select></div>
+        <div id="wrapNewDsa"><label class="field-label">DSA Partner (Optional)</label><select id="newDsaSelect"></select></div>
+        <div><label class="field-label">Full Address Line *</label><input id="newAddress" class="input" placeholder="Shop / Office / Residence address" /></div>
+      </div>
+
+      <div class="camera-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <div>
+            <h4 style="color:var(--brand-purple-dark);font-size:14px;">Capture KYC &amp; Verification Photos</h4>
+            <p class="help-text">Device camera or upload — compressed automatically below 200KB.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <select id="docTypeSelect" style="width:auto;min-width:170px;"></select>
+            <input type="file" id="cameraFileInput" accept="image/*" capture="environment" class="hidden" />
+            <button id="btnTriggerCamera" type="button" class="btn btn-orange btn-sm">Camera Snap</button>
+            <input type="file" id="generalFileInput" accept="image/*" class="hidden" />
+            <button id="btnTriggerUpload" type="button" class="btn btn-outline btn-sm">Upload Photo</button>
+          </div>
+        </div>
+        <div id="newLeadDocsGrid" class="doc-preview-grid"></div>
+        <p id="noDocsHint" class="help-text" style="margin-top:8px;">No documents attached yet.</p>
+      </div>
+
+      <div style="margin:14px 0;display:flex;align-items:flex-start;gap:10px;">
+        <input type="checkbox" id="newKycConsent" checked style="width:auto;margin-top:3px;" />
+        <label for="newKycConsent" style="font-size:12.5px;">Customer KYC Consent Verified: Applicant explicitly consents to credit evaluation and field verification.</label>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--border);padding-top:12px;">
+        <button id="btnCancelLeadModal" type="button" class="btn btn-outline">Cancel</button>
+        <button id="btnSubmitNewLead" type="button" class="btn btn-orange">Save &amp; Sync Lead</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="leadDetailBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <div>
+          <span id="detailLeadBadge" class="badge OPEN">Open Lead</span>
+          <h3 id="detailLeadNumber" style="display:inline-block;margin-left:8px;color:var(--brand-purple-dark);">FLMS-XXXXXX</h3>
+          <p id="detailLeadSubtitle" class="help-text"></p>
+        </div>
+        <button id="btnCloseDetailModal" type="button" class="btn btn-outline btn-sm">Close</button>
+      </div>
+
+      <div id="detailInfoGrid" class="grid-3" style="background:var(--bg-subtle);padding:14px;border-radius:12px;border:1px solid var(--border);font-size:13px;margin-bottom:14px;"></div>
+
+      <div class="panel-card" style="background:#FFF8F3;">
+        <h4 style="color:var(--brand-orange);margin-bottom:8px;font-size:14px;">Lead Stage, Sanction &amp; Disbursement Update</h4>
+        <div class="grid-3" style="gap:10px;margin-bottom:10px;">
+          <div>
+            <label class="field-label">Standardized Status (4 Stages)</label>
+            <select id="detailNewStatus">
+              <option value="OPEN">Open Lead</option>
+              <option value="PENDING">Pending Lead</option>
+              <option value="APPROVED">Approved Lead</option>
+              <option value="REJECTED">Rejected Lead</option>
+            </select>
+          </div>
+          <div id="wrapDetailSanctioned"><label class="field-label">Sanctioned Amount (INR)</label><input id="detailSanctionedAmt" class="input" type="number" placeholder="0" /></div>
+          <div id="wrapDetailDisbursed"><label class="field-label">Disbursed Amount (INR)</label><input id="detailDisbursedAmt" class="input" type="number" placeholder="0" /></div>
+        </div>
+        <div class="toolbar" style="margin-bottom:0;">
+          <input id="detailStatusRemark" class="input" style="flex:1;min-width:200px;" placeholder="Enter audit remark (required)..." />
+          <button id="btnUpdateLeadStatus" type="button" class="btn btn-orange btn-sm">Save Stage &amp; Amounts</button>
+        </div>
+      </div>
+
+      <div id="detailEditPanel" class="panel-card hidden">
+        <div class="panel-header" style="margin-bottom:10px;">
+          <h4 style="color:var(--brand-purple-dark);font-size:14px;">Edit Lead Application Fields</h4>
+          <button id="btnSaveLeadEdit" type="button" class="btn btn-primary btn-sm">Save Field Edits</button>
+        </div>
+        <div class="grid-3" style="gap:10px;">
+          <div><label class="field-label">Customer Name</label><input id="editCustName" class="input" /></div>
+          <div><label class="field-label">Mobile (10 digits)</label><input id="editMobile" class="input" maxlength="10" /></div>
+          <div><label class="field-label">Requested Loan (INR)</label><input id="editLoanAmt" class="input" type="number" /></div>
+          <div><label class="field-label">Area / Locality</label><input id="editArea" class="input" /></div>
+          <div><label class="field-label">PIN Code</label><input id="editPinCode" class="input" maxlength="6" /></div>
+          <div><label class="field-label">Full Address</label><input id="editAddress" class="input" /></div>
+        </div>
+      </div>
+
+      <div id="reassignSection" class="panel-card hidden" style="background:#F0FDF4;">
+        <h4 style="color:var(--success-fg);margin-bottom:8px;font-size:14px;">Manager Desk: Reassign Lead</h4>
+        <div class="toolbar" style="margin-bottom:0;">
+          <select id="reassignEmpSelect" style="flex:1;min-width:200px;"></select>
+          <input id="reassignOfficerName" class="input" style="flex:1;" placeholder="New Officer Name" />
+          <input id="reassignOfficerId" class="input" style="flex:1;" placeholder="New Officer UID" />
+          <button id="btnExecuteReassign" type="button" class="btn btn-success btn-sm">Reassign Lead</button>
+        </div>
+      </div>
+
+      <div style="margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h4 style="color:var(--brand-purple-dark);font-size:14.5px;">Attached KYC Documents</h4>
+          <div>
+            <input type="file" id="detailCameraInput" accept="image/*" capture="environment" class="hidden" />
+            <button id="btnDetailAddDoc" type="button" class="btn btn-primary btn-sm">+ Add Doc Photo</button>
+          </div>
+        </div>
+        <div id="detailDocsGrid" class="doc-preview-grid"></div>
+        <p id="detailNoDocsMsg" class="help-text">No documents uploaded for this lead.</p>
+      </div>
+
+      <div>
+        <h4 style="color:var(--brand-purple-dark);font-size:14.5px;margin-bottom:8px;">Audit History Timeline</h4>
+        <div id="detailHistoryTimeline" style="max-height:220px;overflow-y:auto;background:var(--bg-subtle);border:1px solid var(--border);border-radius:12px;padding:12px;font-size:12.5px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="taskModalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <h3 id="taskModalTitle" style="color:var(--brand-purple-dark);font-weight:800;">Task Details</h3>
+        <button id="btnCloseTaskModal" type="button" class="btn btn-outline btn-sm">Close</button>
+      </div>
+      <div class="grid-2" style="gap:12px;">
+        <div style="grid-column:1 / -1;"><label class="field-label">Task Title *</label><input id="tkTitle" class="input" placeholder="e.g., Collect signed loan agreement &amp; KYC" /></div>
+        <div style="grid-column:1 / -1;"><label class="field-label">Description</label><textarea id="tkDesc" rows="2" placeholder="Clear instructions and expected outcome..."></textarea></div>
+        <div id="wrapTaskAssign"><label class="field-label">Assigned Employee</label><select id="tkOwnerSelect"></select></div>
+        <div>
+          <label class="field-label">Task Type</label>
+          <select id="tkType"><option value="CALL">CALL</option><option value="VISIT">VISIT</option><option value="DOCS">DOCS</option><option value="KYC">KYC</option><option value="SYNC">SYNC</option><option value="GENERAL">GENERAL</option></select>
+        </div>
+        <div>
+          <label class="field-label">Priority</label>
+          <select id="tkPriority"><option value="LOW">LOW</option><option value="MEDIUM" selected>MEDIUM</option><option value="HIGH">HIGH</option><option value="URGENT">URGENT</option></select>
+        </div>
+        <div>
+          <label class="field-label">Progress Status</label>
+          <select id="tkStatus"><option value="OPEN">OPEN</option><option value="IN_PROGRESS">IN_PROGRESS</option><option value="COMPLETED">COMPLETED</option></select>
+        </div>
+        <div><label class="field-label">Due Date *</label><input id="tkDueDate" class="input" type="date" /></div>
+        <div><label class="field-label">Linked Lead (Optional)</label><select id="tkLeadSelect"></select></div>
+      </div>
+      <div style="margin-top:12px;"><label class="field-label">Remark / Update Note</label><input id="tkNote" class="input" placeholder="Action taken or assignment note" /></div>
+      <div id="tkErr" class="error-banner hidden"></div>
+      <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px;">
+        <button id="btnCancelTaskModal" type="button" class="btn btn-outline">Cancel</button>
+        <button id="btnSaveTask" type="button" class="btn btn-primary">Save Task</button>
+      </div>
+      <div id="taskHistorySection" class="hidden" style="margin-top:16px;border-top:1px solid var(--border);padding-top:12px;">
+        <h4 style="color:var(--brand-purple-dark);font-size:14px;margin-bottom:8px;">Task Audit History</h4>
+        <div id="taskHistoryList" style="max-height:170px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="kycRejectBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:460px;">
+      <div class="modal-header"><h3 style="font-size:16px;font-weight:800;color:var(--danger-fg);">Reject KYC Document</h3></div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div><label class="field-label">Standard Reason Preset</label><select id="kycRejectPreset"></select></div>
+        <div><label class="field-label">Rejection Reason *</label><textarea id="kycRejectRemark" rows="3" placeholder="Explain clearly what must be re-captured..."></textarea></div>
+      </div>
+      <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:10px;">
+        <button id="btnCancelKycReject" type="button" class="btn btn-outline">Cancel</button>
+        <button id="btnConfirmKycReject" type="button" class="btn btn-danger">Confirm Rejection</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="forcePwBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:480px;">
+      <div class="modal-header"><h3 style="font-size:16px;font-weight:800;color:var(--brand-purple-dark);">Mandatory First-Login Password Change</h3></div>
+      <p style="font-size:13px;color:var(--text-secondary);margin-bottom:12px;">You signed in using an Admin-issued temporary password. Set a new strong private password before accessing your FLMS Staff Workspace.</p>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div><label class="field-label" for="staffForceOldPw">Current Temporary Password *</label><input id="staffForceOldPw" class="input" type="password" autocomplete="current-password" placeholder="Re-enter temporary password" /></div>
+        <div><label class="field-label" for="staffForceNewPw1">New Password * (8+ chars, upper, lower, digit, symbol)</label><input id="staffForceNewPw1" class="input" type="password" autocomplete="new-password" placeholder="Create strong password" /></div>
+        <div><label class="field-label" for="staffForceNewPw2">Confirm New Password *</label><input id="staffForceNewPw2" class="input" type="password" autocomplete="new-password" placeholder="Repeat new password" /></div>
+      </div>
+      <div id="staffForcePwErr" class="error-banner hidden"></div>
+      <div style="margin-top:16px;display:flex;justify-content:space-between;gap:10px;">
+        <button id="btnStaffForceSignOut" type="button" class="btn btn-outline">Sign Out</button>
+        <button id="btnStaffForceSave" type="button" class="btn btn-primary">Update Password &amp; Continue</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="imageViewerBackdrop" class="modal-backdrop">
+    <div style="background:#000;border-radius:16px;max-width:680px;width:100%;overflow:hidden;position:relative;text-align:center;">
+      <button id="btnCloseImageViewer" type="button" style="position:absolute;top:12px;right:12px;background:rgba(255,255,255,0.4);border:none;color:#fff;border-radius:50%;width:32px;height:32px;font-size:18px;cursor:pointer;z-index:10;">&times;</button>
+      <img id="viewerImage" src="" alt="Document Preview" style="width:100%;max-height:80vh;object-fit:contain;display:block;" />
+      <div id="viewerCaption" style="color:#fff;padding:12px;font-size:13.5px;font-weight:600;background:rgba(0,0,0,0.85);"></div>
+    </div>
+  </div>
+
+  <div id="sessionWarningBackdrop" class="modal-backdrop" role="alertdialog" aria-modal="true">
+    <div class="modal-card" style="max-width:460px;">
+      <div class="modal-header"><h3 style="font-size:16px;font-weight:800;color:var(--danger-fg);">Session Expiring Due to Inactivity</h3></div>
+      <p style="font-size:13.5px;color:var(--text-secondary);">Your FLMS Staff session will automatically sign out and clear sensitive customer records in <strong id="sessionWarnSeconds" style="color:var(--danger-fg);font-size:16px;">60</strong> seconds.</p>
+      <div style="margin-top:18px;display:flex;justify-content:flex-end;gap:10px;">
+        <button id="btnSessionSignOutNow" type="button" class="btn btn-danger">Sign Out Now</button>
+        <button id="btnSessionExtend" type="button" class="btn btn-primary">Stay Signed In</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="../shared/flms-staff-app.js"></script>
+</body>
+</html>

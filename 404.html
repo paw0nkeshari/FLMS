@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>FLMS — Redirecting</title>
+  <script>
+    (function () {
+      var l = window.location;
+      var parts = l.pathname.split('/').filter(Boolean);
+      var repoBase = parts.length > 0 && parts[0] !== 'admin' ? '/' + parts[0] : '';
+      var isAdminRoute = parts.indexOf('admin') !== -1;
+      var keepSegments = (repoBase ? 1 : 0) + (isAdminRoute ? 1 : 0);
+      var basePath = '/' + parts.slice(0, keepSegments).join('/');
+      if (basePath !== '/' && !basePath.endsWith('/')) basePath += '/';
+      var rest = parts.slice(keepSegments).join('/').replace(/&/g, '~and~');
+      var query = l.search ? '&' + l.search.slice(1).replace(/&/g, '~and~') : '';
+      l.replace(l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') + basePath + '?/' + rest + query + l.hash);
+    })();
+  </script>
+</head>
+<body>
+  <p>Redirecting to FLMS Portal...</p>
+</body>
+</html>

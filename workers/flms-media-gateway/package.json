@@ -1,0 +1,18 @@
+{
+  "name": "flms-media-gateway",
+  "version": "1.0.0",
+  "description": "FLMS Cloudflare Worker Secure Media Gateway for Private R2 Photo Storage",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/gateway.security.test.js",
+    "check": "node --check src/index.js && node --check src/firebase-auth.js && node --check src/firestore-client.js && node --check src/permissions.js && node --check src/quota.js && node --check src/validation.js && node --check src/cors.js",
+    "dev": "wrangler dev",
+    "deploy:staging": "node scripts/validate-staging-env.js && wrangler deploy --env staging",
+    "deploy:production": "node -e 'console.error(\"ERROR: Production deployment is disabled on this workstation. Production deployment requires a separate authorized release pipeline and distinct Cloudflare production credentials outside this environment.\"); process.exit(1);'"
+  },
+  "dependencies": {},
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

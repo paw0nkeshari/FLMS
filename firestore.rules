@@ -1,0 +1,852 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // FLMS ENTERPRISE FIRESTORE SECURITY RULES (Shared Single Database)
+    // Project: gen-lang-client-0724026716
+    // Database: ai-studio-android-flms-46aafe4a-4512-4aa5-a783-eaff5742c270
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function u() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isBlockedUser() {
+      return userExists() &&
+        (u().status == 'INACTIVE' || u().status == 'ARCHIVED' || u().archived == true);
+    }
+
+    function isActiveEmployee() {
+      return isSignedIn() && !isBlockedUser();
+    }
+
+    function activeRole() {
+      return userExists() ? u().role : 'RM';
+    }
+
+    function activeBranch() {
+      return userExists() && ('branchId' in u()) ? u().branchId : '';
+    }
+
+    function hasAdminDoc(uid) {
+      return exists(/databases/$(database)/documents/admins/$(uid));
+    }
+
+    function isOwnerAdmin() {
+      return isActiveEmployee() &&
+        hasAdminDoc(request.auth.uid) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.isOwner == true;
+    }
+
+    function isAdmin() {
+      return isActiveEmployee() &&
+        (hasAdminDoc(request.auth.uid) || (userExists() && u().role == 'ADMIN'));
+    }
+
+    function isGlobalViewer() {
+      return isActiveEmployee() && userExists() && u().role in ['COO', 'CEO', 'ADMIN'];
+    }
+
+    function isBranchManager() {
+      return isActiveEmployee() && userExists() && u().role in ['BM', 'CPA'];
+    }
+
+    function isManagerOrExec() {
+      return isAdmin() || isGlobalViewer() || isBranchManager();
+    }
+
+    function isFeatureKilled(permKey) {
+      return exists(/databases/$(database)/documents/permission_catalog/$(permKey)) &&
+        get(/databases/$(database)/documents/permission_catalog/$(permKey)).data.featureEnabled == false;
+    }
+
+    function defaultRoleAllows(role, permKey) {
+      return permKey in ['leads.view', 'leads.create', 'leads.edit', 'kyc.upload', 'tasks.create', 'calculators.use'] ||
+        (role in ['BM', 'CPA', 'COO', 'CEO'] && permKey in ['leads.reassign', 'kyc.review', 'kyc.pan_unmask', 'tasks.assign', 'tasks.manage', 'reports.view', 'reports.export']) ||
+        (role in ['COO', 'CEO'] && permKey in ['audit.view', 'dashboard.view']);
+    }
+
+    function roleAllows(permKey) {
+      return !userExists()
+        ? defaultRoleAllows('RM', permKey)
+        : (
+            exists(/databases/$(database)/documents/role_permissions/$(u().role)) &&
+            permKey in get(/databases/$(database)/documents/role_permissions/$(u().role)).data.permissions
+            ? get(/databases/$(database)/documents/role_permissions/$(u().role)).data.permissions[permKey].effect == 'ALLOW'
+            : defaultRoleAllows(u().role, permKey)
+          );
+    }
+
+    function branchOrRoleAllows(permKey) {
+      return userExists() &&
+        ('branchId' in u()) &&
+        u().branchId != '' &&
+        exists(/databases/$(database)/documents/branch_permissions/$(u().branchId)) &&
+        permKey in get(/databases/$(database)/documents/branch_permissions/$(u().branchId)).data.overrides
+        ? get(/databases/$(database)/documents/branch_permissions/$(u().branchId)).data.overrides[permKey].effect == 'ALLOW'
+        : roleAllows(permKey);
+    }
+
+    function hasStaffPermission(permKey) {
+      return !isFeatureKilled(permKey) &&
+        (
+          exists(/databases/$(database)/documents/user_permissions/$(request.auth.uid)) &&
+          permKey in get(/databases/$(database)/documents/user_permissions/$(request.auth.uid)).data.overrides
+          ? get(/databases/$(database)/documents/user_permissions/$(request.auth.uid)).data.overrides[permKey].effect == 'ALLOW'
+          : branchOrRoleAllows(permKey)
+        );
+    }
+
+    function hasPermission(permKey) {
+      return isAdmin() || (isActiveEmployee() && hasStaffPermission(permKey));
+    }
+
+    function noPasswordSecrets(data) {
+      return !data.keys().hasAny(['password', 'tempPassword', 'passwordHash', 'salt']);
+    }
+
+    function noStorageSecrets(data) {
+      return !data.keys().hasAny([
+        'accessKeyId', 'secretAccessKey', 'storageSecret',
+        'r2SecretAccessKey', 'b2ApplicationKey', 'privateKey', 'apiSecret'
+      ]);
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function optStr(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll([
+        'userId', 'employeeId', 'name', 'email', 'mobile',
+        'role', 'designation', 'branchId', 'branchName',
+        'reportsTo', 'monthlyTarget', 'biometricEnabled',
+        'notificationsEnabled', 'darkThemeEnabled', 'createdAt', 'updatedAt'
+      ]) &&
+      !('id' in data) &&
+      noPasswordSecrets(data) &&
+      data.userId == uid &&
+      isStr(data.employeeId, 3, 40) &&
+      isStr(data.name, 2, 100) &&
+      isStr(data.email, 5, 160) &&
+      isStr(data.mobile, 10, 15) &&
+      data.role in ['RM', 'LO', 'BM', 'CPA', 'COO', 'CEO', 'ADMIN'] &&
+      isStr(data.designation, 2, 100) &&
+      isStr(data.branchId, 2, 80) &&
+      isStr(data.branchName, 2, 120) &&
+      isStr(data.reportsTo, 2, 100) &&
+      (!('status' in data) || data.status in ['ACTIVE', 'INACTIVE', 'ARCHIVED', 'INVITED']) &&
+      (!('archived' in data) || data.archived is bool) &&
+      (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
+      (!('tempPasswordUsed' in data) || data.tempPasswordUsed is bool) &&
+      optStr(data, 'department', 80) &&
+      optStr(data, 'loginId', 64) &&
+      optStr(data, 'contactEmail', 160) &&
+      optStr(data, 'photoBase64', 250000) &&
+      data.monthlyTarget is int && data.monthlyTarget >= 0 && data.monthlyTarget <= 5000 &&
+      data.biometricEnabled is bool &&
+      data.notificationsEnabled is bool &&
+      data.darkThemeEnabled is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function validInviteClaim(data, uid) {
+      return ('inviteId' in data) &&
+        data.inviteId is string &&
+        exists(/databases/$(database)/documents/employee_invites/$(data.inviteId)) &&
+        get(/databases/$(database)/documents/employee_invites/$(data.inviteId)).data.status == 'INVITED' &&
+        (
+          get(/databases/$(database)/documents/employee_invites/$(data.inviteId)).data.email.lower() == request.auth.token.email.lower() ||
+          ('targetUid' in get(/databases/$(database)/documents/employee_invites/$(data.inviteId)).data &&
+            get(/databases/$(database)/documents/employee_invites/$(data.inviteId)).data.targetUid == uid)
+        ) &&
+        request.auth.token.email_verified == true &&
+        data.role == get(/databases/$(database)/documents/employee_invites/$(data.inviteId)).data.role;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll([
+        'leadNumber', 'ownerId', 'ownerName', 'branchId', 'branchName',
+        'area', 'customerName', 'mobile', 'entityType', 'premisesType',
+        'businessLocation', 'addressLine', 'pinCode', 'city', 'state', 'district',
+        'productType', 'productCategory', 'product', 'productCode',
+        'purpose', 'subPurpose', 'loanAmount', 'status',
+        'kycConsentGiven', 'syncStatus', 'createdAt', 'updatedAt'
+      ]) &&
+      !('id' in data) &&
+      isStr(data.leadNumber, 4, 40) &&
+      isStr(data.ownerId, 2, 128) &&
+      data.ownerName is string &&
+      isStr(data.branchId, 2, 80) &&
+      data.branchName is string &&
+      data.area is string &&
+      isStr(data.customerName, 2, 120) &&
+      isStr(data.mobile, 10, 15) &&
+      (!('panNumber' in data) || data.panNumber == null || (data.panNumber is string && data.panNumber.matches('^[A-Z]{5}[0-9]{4}[A-Z]{1}$'))) &&
+      data.entityType is string &&
+      data.premisesType is string &&
+      data.businessLocation is string &&
+      data.addressLine is string &&
+      data.pinCode is string && data.pinCode.matches('^[0-9]{6}$') &&
+      data.city is string &&
+      data.state is string &&
+      data.district is string &&
+      data.productType is string &&
+      data.productCategory is string &&
+      data.product is string &&
+      data.productCode is string &&
+      data.purpose is string &&
+      data.subPurpose is string &&
+      data.loanAmount is int && data.loanAmount >= 10000 && data.loanAmount <= 500000000 &&
+      (!('sanctionedAmount' in data) || data.sanctionedAmount == null || (data.sanctionedAmount is int && data.sanctionedAmount >= 0)) &&
+      (!('disbursedAmount' in data) || data.disbursedAmount == null || (data.disbursedAmount is int && data.disbursedAmount >= 0)) &&
+      (!('dsaPayoutStatus' in data) || data.dsaPayoutStatus in ['NOT_APPLICABLE', 'PENDING', 'APPROVED', 'PAID']) &&
+      // Strictly ONLY 4 standardized statuses across the entire FLMS ecosystem
+      data.status in ['OPEN', 'PENDING', 'APPROVED', 'REJECTED'] &&
+      data.kycConsentGiven is bool &&
+      data.syncStatus in ['PENDING_SYNC', 'SYNCED', 'SYNC_FAILED'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidLeadDocument(data) {
+      return data.keys().hasAll([
+        'ownerId', 'docType', 'fileName', 'mimeType', 'sizeBytes',
+        'localPath', 'storagePath', 'checksumSha256', 'consentVerified',
+        'captureSource', 'createdAt'
+      ]) &&
+      !('id' in data) &&
+      isStr(data.ownerId, 2, 128) &&
+      isStr(data.docType, 2, 60) &&
+      isStr(data.fileName, 1, 180) &&
+      isStr(data.mimeType, 3, 80) &&
+      data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 10485760 &&
+      isStr(data.localPath, 1, 300) &&
+      isStr(data.storagePath, 1, 300) &&
+      isStr(data.checksumSha256, 8, 128) &&
+      (!('previewBase64' in data) || data.previewBase64 == null || (data.previewBase64 is string && data.previewBase64.size() <= 400000)) &&
+      (!('verificationStatus' in data) || data.verificationStatus in ['PENDING', 'VERIFIED', 'REJECTED']) &&
+      (!('mediaStatus' in data) || data.mediaStatus in ['ACTIVE', 'DELETED', 'HOLD', 'FAILED']) &&
+      optStr(data, 'rejectionReason', 300) &&
+      optStr(data, 'reviewedBy', 100) &&
+      optStr(data, 'deletionOperationId', 128) &&
+      optStr(data, 'deletionError', 400) &&
+      data.consentVerified == true &&
+      data.captureSource in ['CAMERA_ONLY', 'DOCUMENT_PICKER'] &&
+      (!(data.docType in ['LIVE_PROFILE_PHOTO', 'LIVE_BUSINESS_PHOTO']) || data.captureSource == 'CAMERA_ONLY') &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidLeadHistory(data) {
+      return data.keys().hasAll([
+        'ownerId', 'type', 'status', 'remark', 'actorName', 'createdAt'
+      ]) &&
+      !('id' in data) &&
+      isStr(data.ownerId, 2, 128) &&
+      data.type in [
+        'CREATED', 'CALL_LOG', 'STATUS_CHANGE', 'FOLLOW_UP',
+        'KYC_UPLOAD', 'KYC_REVIEW', 'REASSIGNED', 'BULK_REASSIGNED',
+        'BULK_REJECTED', 'CALCULATOR_ATTACHED', 'DISBURSED_UPDATE',
+        'PAN_UNMASKED', 'PROFILE_VIEW',
+        'MEDIA_RETENTION_CANCELLED', 'MEDIA_CLEANUP_DELETED', 'LEGAL_HOLD_UPDATED'
+      ] &&
+      data.status in ['OPEN', 'PENDING', 'APPROVED', 'REJECTED'] &&
+      isStr(data.remark, 1, 400) &&
+      isStr(data.actorName, 1, 100) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll([
+        'ownerId', 'title', 'taskType', 'dueAt', 'dueLabel',
+        'completed', 'createdAt', 'updatedAt'
+      ]) &&
+      !('id' in data) &&
+      isStr(data.ownerId, 2, 128) &&
+      isStr(data.title, 2, 160) &&
+      data.taskType in ['CALL', 'VISIT', 'DOCS', 'KYC', 'SYNC', 'GENERAL'] &&
+      (!('priority' in data) || data.priority in ['LOW', 'MEDIUM', 'HIGH', 'URGENT']) &&
+      (!('status' in data) || data.status in ['OPEN', 'IN_PROGRESS', 'COMPLETED']) &&
+      data.dueAt is timestamp &&
+      data.dueLabel is string &&
+      data.completed is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /admins/{uid} — Primary Owner Lock & Delegated Admin Management
+    // -------------------------------------------------------------------------
+    match /admins/{adminUid} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == adminUid);
+
+      allow create: if isSignedIn() && noPasswordSecrets(request.resource.data) && (
+        (hasPermission('permissions.manage') && isAdmin() && (!('isOwner' in request.resource.data) || request.resource.data.isOwner != true)) ||
+        (request.auth.uid == adminUid && userExists() && !isBlockedUser() && u().role == 'ADMIN' &&
+          (!('isOwner' in request.resource.data) || request.resource.data.isOwner != true))
+      );
+
+      allow update: if isSignedIn() && noPasswordSecrets(request.resource.data) && (
+        isOwnerAdmin() ||
+        (isAdmin() && hasPermission('permissions.manage') && resource.data.isOwner != true && request.resource.data.isOwner != true)
+      );
+
+      allow delete: if isSignedIn() &&
+        resource.data.isOwner != true &&
+        (isOwnerAdmin() || (isAdmin() && hasPermission('permissions.manage'))) &&
+        request.auth.uid != adminUid;
+    }
+
+    match /admin_access/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{uid}
+    // -------------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isAdmin() || isGlobalViewer() ||
+        (isSignedIn() && request.auth.uid == uid) ||
+        (isBranchManager() && resource.data.branchId == activeBranch());
+
+      allow list: if isAdmin() || isGlobalViewer() ||
+        (isBranchManager() && resource.data.branchId == activeBranch());
+
+      allow create: if isSignedIn() &&
+        isValidUserProfile(request.resource.data, uid) &&
+        (
+          isAdmin() ||
+          (request.auth.uid == uid && request.resource.data.role == 'RM' &&
+            (!('status' in request.resource.data) || request.resource.data.status == 'ACTIVE') &&
+            (!('archived' in request.resource.data) || request.resource.data.archived == false)) ||
+          (request.auth.uid == uid && validInviteClaim(request.resource.data, uid) &&
+            request.resource.data.role != 'ADMIN')
+        );
+
+      allow update: if isSignedIn() &&
+        noPasswordSecrets(request.resource.data) &&
+        request.resource.data.userId == uid &&
+        !('id' in request.resource.data) &&
+        (
+          (
+            isOwnerAdmin() &&
+            (!('role' in request.resource.data) || request.resource.data.role in ['RM', 'LO', 'BM', 'CPA', 'COO', 'CEO', 'ADMIN'])
+          ) ||
+          (
+            isAdmin() &&
+            (!hasAdminDoc(uid) || get(/databases/$(database)/documents/admins/$(uid)).data.isOwner != true) &&
+            (!('role' in request.resource.data) || request.resource.data.role in ['RM', 'LO', 'BM', 'CPA', 'COO', 'CEO', 'ADMIN'])
+          ) ||
+          (
+            isActiveEmployee() &&
+            request.auth.uid == uid &&
+            (!userExists() || (
+              (!('role' in request.resource.data) || request.resource.data.role == resource.data.role) &&
+              (!('status' in request.resource.data) || request.resource.data.status == resource.data.status) &&
+              (!('archived' in request.resource.data) || request.resource.data.archived == resource.data.archived) &&
+              (!('branchId' in request.resource.data) || request.resource.data.branchId == resource.data.branchId)
+            )) &&
+            optStr(request.resource.data, 'name', 100) &&
+            optStr(request.resource.data, 'designation', 100) &&
+            optStr(request.resource.data, 'mobile', 15) &&
+            optStr(request.resource.data, 'loginId', 64) &&
+            (!('mustChangePassword' in request.resource.data) || request.resource.data.mustChangePassword is bool) &&
+            (!('tempPasswordUsed' in request.resource.data) || request.resource.data.tempPasswordUsed is bool)
+          )
+        );
+
+      allow delete: if isAdmin() &&
+        request.auth.uid != uid &&
+        (!hasAdminDoc(uid) || get(/databases/$(database)/documents/admins/$(uid)).data.isOwner != true);
+    }
+
+    match /login_ids/{loginId} {
+      allow get: if isAdmin() || (isActiveEmployee() && (!exists(/databases/$(database)/documents/login_ids/$(loginId)) || resource.data.uid == request.auth.uid));
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        noPasswordSecrets(request.resource.data) &&
+        request.resource.data.keys().hasAll(['loginId', 'uid', 'createdAt', 'updatedAt']) &&
+        !('id' in request.resource.data) &&
+        isStr(request.resource.data.loginId, 3, 64) &&
+        isStr(request.resource.data.uid, 4, 128) &&
+        (isAdmin() || (isActiveEmployee() && request.resource.data.uid == request.auth.uid)) &&
+        request.resource.data.createdAt is timestamp &&
+        request.resource.data.updatedAt is timestamp;
+
+      allow update: if isSignedIn() &&
+        noPasswordSecrets(request.resource.data) &&
+        (isAdmin() || (isActiveEmployee() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid));
+
+      allow delete: if isAdmin();
+    }
+
+    match /password_reset_requests/{reqId} {
+      allow read, update, delete: if isAdmin();
+      allow create: if noPasswordSecrets(request.resource.data) &&
+        request.resource.data.keys().hasAll(['loginId', 'status', 'createdAt']) &&
+        request.resource.data.keys().hasOnly([
+          'loginId', 'employeeName', 'contactNote', 'status', 'portal', 'createdAt'
+        ]) &&
+        isStr(request.resource.data.loginId, 2, 120) &&
+        optStr(request.resource.data, 'employeeName', 100) &&
+        optStr(request.resource.data, 'contactNote', 240) &&
+        optStr(request.resource.data, 'portal', 40) &&
+        request.resource.data.status == 'PENDING' &&
+        request.resource.data.createdAt is timestamp;
+    }
+
+    match /employee_invites/{inviteId} {
+      allow read: if isAdmin() || (
+        isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        resource.data.email.lower() == request.auth.token.email.lower()
+      );
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        resource.data.status == 'INVITED' &&
+        resource.data.email.lower() == request.auth.token.email.lower() &&
+        request.resource.data.status == 'CLAIMED' &&
+        request.resource.data.claimedByUid == request.auth.uid
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // RBAC Catalog, Roles, Permissions & UI Field Configs
+    // -------------------------------------------------------------------------
+    match /roles/{roleId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow write: if isAdmin() && hasPermission('permissions.manage');
+    }
+
+    match /permission_catalog/{permKey} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow write: if isAdmin() && hasPermission('permissions.manage');
+    }
+
+    match /role_permissions/{roleCode} {
+      allow read: if isAdmin() || (isActiveEmployee() && (activeRole() == roleCode || isGlobalViewer()));
+      allow write: if isAdmin() && hasPermission('permissions.manage');
+    }
+
+    match /branch_permissions/{branchId} {
+      allow read: if isAdmin() || (isActiveEmployee() && (activeBranch() == branchId || isGlobalViewer()));
+      allow write: if isAdmin() && hasPermission('permissions.manage');
+    }
+
+    match /user_permissions/{targetUid} {
+      allow read: if isAdmin() || (isActiveEmployee() && request.auth.uid == targetUid);
+      allow write: if isAdmin() && hasPermission('permissions.manage');
+    }
+
+    match /ui_field_configs/{configId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow write: if isAdmin() && hasPermission('permissions.manage');
+    }
+
+    match /counters/{counterId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow create: if isActiveEmployee() &&
+        request.resource.data.keys().hasAll(['nextNumber', 'updatedAt']) &&
+        request.resource.data.nextNumber is int &&
+        request.resource.data.nextNumber >= 1 &&
+        request.resource.data.updatedAt is timestamp;
+      allow update: if isActiveEmployee() &&
+        request.resource.data.keys().hasAll(['nextNumber', 'updatedAt']) &&
+        request.resource.data.nextNumber is int &&
+        request.resource.data.nextNumber == resource.data.nextNumber + 1 &&
+        request.resource.data.updatedAt is timestamp;
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /leads/{leadId} & Subcollections
+    // -------------------------------------------------------------------------
+    match /leads/{leadId} {
+      allow get: if isAdmin() ||
+        (hasPermission('leads.view') && (
+          isGlobalViewer() ||
+          (isBranchManager() && resource.data.branchId == activeBranch()) ||
+          resource.data.ownerId == request.auth.uid
+        ));
+
+      allow list: if isAdmin() ||
+        (hasPermission('leads.view') && (
+          isGlobalViewer() ||
+          (isBranchManager() && resource.data.branchId == activeBranch()) ||
+          resource.data.ownerId == request.auth.uid
+        ));
+
+      allow create: if isValidLead(request.resource.data) && isActiveEmployee() && (
+        hasAdminDoc(request.auth.uid) ||
+        (userExists() && u().role == 'ADMIN') ||
+        (request.resource.data.ownerId == request.auth.uid && hasStaffPermission('leads.create'))
+      );
+
+      allow update: if isValidLead(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.leadNumber == resource.data.leadNumber &&
+        isActiveEmployee() &&
+        (
+          hasAdminDoc(request.auth.uid) ||
+          (userExists() && u().role == 'ADMIN') ||
+          (
+            resource.data.status != 'REJECTED' &&
+            hasStaffPermission('leads.edit') &&
+            (
+              (resource.data.ownerId == request.auth.uid && request.resource.data.ownerId == resource.data.ownerId) ||
+              (
+                (request.resource.data.ownerId == resource.data.ownerId || hasStaffPermission('leads.reassign')) &&
+                (
+                  (userExists() && u().role in ['COO', 'CEO']) ||
+                  (userExists() && u().role in ['BM', 'CPA'] && resource.data.branchId == u().branchId)
+                )
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin();
+
+      match /documents/{docId} {
+        allow read: if isAdmin() || isGlobalViewer() || (
+          isActiveEmployee() && (
+            resource.data.ownerId == request.auth.uid ||
+            get(/databases/$(database)/documents/leads/$(leadId)).data.ownerId == request.auth.uid ||
+            (isBranchManager() && get(/databases/$(database)/documents/leads/$(leadId)).data.branchId == activeBranch())
+          )
+        );
+
+        allow create: if isValidLeadDocument(request.resource.data) && (
+          isAdmin() ||
+          (hasPermission('kyc.upload') && (
+            request.resource.data.ownerId == request.auth.uid ||
+            (isBranchManager() && get(/databases/$(database)/documents/leads/$(leadId)).data.branchId == activeBranch())
+          ))
+        );
+
+        allow update: if isValidLeadDocument(request.resource.data) &&
+          request.resource.data.ownerId == resource.data.ownerId &&
+          request.resource.data.docType == resource.data.docType &&
+          (
+            isAdmin() ||
+            (
+              hasPermission('kyc.review') &&
+              (isGlobalViewer() || (isBranchManager() && get(/databases/$(database)/documents/leads/$(leadId)).data.branchId == activeBranch()))
+            ) ||
+            (
+              resource.data.ownerId == request.auth.uid &&
+              hasPermission('kyc.upload') &&
+              request.resource.data.verificationStatus == 'PENDING'
+            )
+          );
+
+        allow delete: if isAdmin();
+      }
+
+      match /history/{historyId} {
+        allow read: if isAdmin() || isGlobalViewer() || (
+          isActiveEmployee() && (
+            resource.data.ownerId == request.auth.uid ||
+            get(/databases/$(database)/documents/leads/$(leadId)).data.ownerId == request.auth.uid ||
+            (isBranchManager() && get(/databases/$(database)/documents/leads/$(leadId)).data.branchId == activeBranch())
+          )
+        );
+        allow create: if isValidLeadHistory(request.resource.data) && (
+          isAdmin() ||
+          (isActiveEmployee() && (
+            request.resource.data.ownerId == request.auth.uid ||
+            isGlobalViewer() ||
+            (isBranchManager() && get(/databases/$(database)/documents/leads/$(leadId)).data.branchId == activeBranch())
+          ))
+        );
+        allow update, delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // /tasks/{taskId} & /history/{historyId}
+    // -------------------------------------------------------------------------
+    match /tasks/{taskId} {
+      allow read: if isAdmin() || isGlobalViewer() || (
+        isActiveEmployee() && (
+          resource.data.ownerId == request.auth.uid ||
+          ('assignedByUid' in resource.data && resource.data.assignedByUid == request.auth.uid) ||
+          (isBranchManager() && ('branchId' in resource.data) && resource.data.branchId == activeBranch())
+        )
+      );
+
+      allow create: if isValidTask(request.resource.data) && isActiveEmployee() && (
+        hasAdminDoc(request.auth.uid) ||
+        (userExists() && u().role == 'ADMIN') ||
+        (request.resource.data.ownerId == request.auth.uid && hasStaffPermission('tasks.create')) ||
+        (hasStaffPermission('tasks.assign') && (
+          (userExists() && u().role in ['COO', 'CEO']) ||
+          (userExists() && u().role in ['BM', 'CPA'] && (!('branchId' in request.resource.data) || request.resource.data.branchId == u().branchId))
+        ))
+      );
+
+      allow update: if isValidTask(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isActiveEmployee() &&
+        (
+          hasAdminDoc(request.auth.uid) ||
+          (userExists() && u().role == 'ADMIN') ||
+          (
+            userExists() &&
+            (u().role in ['COO', 'CEO'] || (u().role in ['BM', 'CPA'] && (!('branchId' in resource.data) || resource.data.branchId == u().branchId))) &&
+            hasStaffPermission('tasks.manage')
+          ) ||
+          (
+            resource.data.ownerId == request.auth.uid &&
+            (request.resource.data.ownerId == resource.data.ownerId || hasStaffPermission('tasks.assign'))
+          )
+        );
+
+      allow delete: if isAdmin();
+
+      match /history/{historyId} {
+        allow read: if isAdmin() || isGlobalViewer() || (
+          isActiveEmployee() && (
+            get(/databases/$(database)/documents/tasks/$(taskId)).data.ownerId == request.auth.uid ||
+            (isBranchManager() && get(/databases/$(database)/documents/tasks/$(taskId)).data.branchId == activeBranch())
+          )
+        );
+        allow create: if isActiveEmployee() &&
+          request.resource.data.keys().hasAll(['actorId', 'actorName', 'action', 'createdAt']) &&
+          isStr(request.resource.data.actorName, 1, 100) &&
+          isStr(request.resource.data.action, 2, 40) &&
+          request.resource.data.createdAt is timestamp;
+        allow update, delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Geography & Master Data Collections
+    // -------------------------------------------------------------------------
+    match /geo_countries/{countryId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow create, update: if (isAdmin() || hasPermission('branches.manage')) &&
+        noPasswordSecrets(request.resource.data) &&
+        isStr(request.resource.data.name, 2, 100) &&
+        isStr(request.resource.data.code, 2, 16) &&
+        request.resource.data.active is bool &&
+        request.resource.data.archived is bool;
+      allow delete: if isAdmin() || hasPermission('branches.manage');
+    }
+
+    match /geo_states/{stateId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow create, update: if (isAdmin() || hasPermission('branches.manage')) &&
+        noPasswordSecrets(request.resource.data) &&
+        isStr(request.resource.data.countryId, 2, 80) &&
+        isStr(request.resource.data.name, 2, 100) &&
+        isStr(request.resource.data.code, 1, 20) &&
+        request.resource.data.active is bool &&
+        request.resource.data.archived is bool;
+      allow delete: if isAdmin() || hasPermission('branches.manage');
+    }
+
+    match /geo_districts/{districtId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow create, update: if (isAdmin() || hasPermission('branches.manage')) &&
+        noPasswordSecrets(request.resource.data) &&
+        isStr(request.resource.data.stateId, 2, 80) &&
+        isStr(request.resource.data.name, 2, 100) &&
+        request.resource.data.active is bool &&
+        request.resource.data.archived is bool;
+      allow delete: if isAdmin() || hasPermission('branches.manage');
+    }
+
+    match /branches/{branchId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow create, update: if (isAdmin() || hasPermission('branches.manage')) &&
+        !('id' in request.resource.data) &&
+        noPasswordSecrets(request.resource.data) &&
+        isStr(request.resource.data.name, 2, 120) &&
+        isStr(request.resource.data.code, 2, 24) &&
+        isStr(request.resource.data.city, 2, 80) &&
+        isStr(request.resource.data.state, 2, 80) &&
+        request.resource.data.active is bool;
+      allow delete: if isAdmin() || hasPermission('branches.manage');
+
+      match /areas/{areaId} {
+        allow read: if isActiveEmployee() || isAdmin();
+        allow create, update: if (isAdmin() || hasPermission('branches.manage')) &&
+          !('id' in request.resource.data) &&
+          request.resource.data.branchId == branchId &&
+          isStr(request.resource.data.name, 2, 120) &&
+          isStr(request.resource.data.pinCode, 4, 12) &&
+          request.resource.data.active is bool;
+        allow delete: if isAdmin() || hasPermission('branches.manage');
+      }
+    }
+
+    match /master_options/{optionId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow create, update: if (isAdmin() || hasPermission('settings.manage')) &&
+        !('id' in request.resource.data) &&
+        noPasswordSecrets(request.resource.data) &&
+        isStr(request.resource.data.optionType, 2, 40) &&
+        isStr(request.resource.data.code, 1, 60) &&
+        isStr(request.resource.data.label, 1, 140) &&
+        request.resource.data.active is bool;
+      allow delete: if isAdmin() || hasPermission('settings.manage');
+    }
+
+    match /dsa_partners/{dsaId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow create, update: if (isAdmin() || hasPermission('settings.manage')) &&
+        !('id' in request.resource.data) &&
+        isStr(request.resource.data.dsaCode, 2, 32) &&
+        isStr(request.resource.data.name, 2, 120) &&
+        isStr(request.resource.data.mobile, 10, 15) &&
+        isStr(request.resource.data.branchId, 2, 80) &&
+        isStr(request.resource.data.branchName, 2, 120) &&
+        request.resource.data.active is bool;
+      allow delete: if isAdmin() || hasPermission('settings.manage');
+    }
+
+    match /loan_catalog/{productId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow create, update: if (isAdmin() || hasPermission('products.manage')) &&
+        !('id' in request.resource.data) &&
+        isStr(request.resource.data.productType, 2, 80) &&
+        isStr(request.resource.data.productCategory, 2, 80) &&
+        isStr(request.resource.data.product, 2, 120) &&
+        isStr(request.resource.data.productCode, 1, 20) &&
+        isStr(request.resource.data.purpose, 2, 120) &&
+        isStr(request.resource.data.subPurpose, 2, 120) &&
+        request.resource.data.active is bool;
+      allow delete: if isAdmin() || hasPermission('products.manage');
+    }
+
+    match /system_settings/{docId} {
+      allow read: if isActiveEmployee() || isAdmin();
+      allow write: if noPasswordSecrets(request.resource.data) &&
+        noStorageSecrets(request.resource.data) && (
+          docId == 'media_retention'
+            ? isAdmin()
+            : (isAdmin() || hasPermission('settings.manage'))
+        );
+    }
+
+    match /media_cleanup_runs/{runId} {
+      allow read: if isAdmin() || (isActiveEmployee() && hasPermission('audit.view'));
+      allow create, update, delete: if false;
+    }
+
+    match /alerts/{alertId} {
+      allow read: if isAdmin() || (isActiveEmployee() && resource.data.recipientId == request.auth.uid);
+      allow create: if (isAdmin() || isManagerOrExec() || (
+        isActiveEmployee() && request.resource.data.recipientId == request.auth.uid
+      )) &&
+      request.resource.data.keys().hasAll([
+        'recipientId', 'title', 'message', 'alertType', 'read', 'actorName', 'createdAt'
+      ]) &&
+      !('id' in request.resource.data) &&
+      isStr(request.resource.data.recipientId, 2, 128) &&
+      isStr(request.resource.data.title, 2, 140) &&
+      isStr(request.resource.data.message, 2, 400) &&
+      request.resource.data.read is bool &&
+      request.resource.data.createdAt is timestamp;
+      allow update: if isAdmin() || (
+        isActiveEmployee() &&
+        resource.data.recipientId == request.auth.uid &&
+        request.resource.data.recipientId == resource.data.recipientId
+      );
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /attendance/{attendanceId} — HISTORICAL ARCHIVE ONLY (NO NEW WRITES)
+    // -------------------------------------------------------------------------
+    match /attendance/{attendanceId} {
+      allow read: if isAdmin() || isGlobalViewer() ||
+        (isBranchManager() && resource.data.branchId == activeBranch()) ||
+        (isActiveEmployee() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    match /site_visits/{visitId} {
+      allow read: if isAdmin() || isGlobalViewer() || (isActiveEmployee() && (
+        resource.data.ownerId == request.auth.uid ||
+        (isBranchManager() && get(/databases/$(database)/documents/leads/$(resource.data.leadId)).data.branchId == activeBranch())
+      ));
+      allow create: if isActiveEmployee() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.keys().hasAll([
+          'ownerId', 'ownerName', 'leadId', 'leadNumber', 'customerName',
+          'branchName', 'latitude', 'longitude', 'notes', 'checkedInAt'
+        ]) &&
+        isStr(request.resource.data.leadId, 2, 128) &&
+        isStr(request.resource.data.notes, 2, 400) &&
+        request.resource.data.checkedInAt is timestamp;
+      allow update, delete: if false;
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow read: if isAdmin() || (isActiveEmployee() && hasPermission('audit.view'));
+      allow create: if (isAdmin() || isManagerOrExec() || hasPermission('reports.export')) &&
+        noPasswordSecrets(request.resource.data) &&
+        request.resource.data.keys().hasAll([
+          'actorUid', 'actorName', 'targetType', 'targetId', 'action', 'reason', 'createdAt'
+        ]) &&
+        request.resource.data.actorUid == request.auth.uid &&
+        isStr(request.resource.data.reason, 2, 400) &&
+        request.resource.data.createdAt is timestamp;
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /AuditLog/{logId} — CROSS-APP IMMUTABLE ACTION AUDIT TRAIL
+    // Recorded across Android, Staff Web App, and Admin Panel.
+    // -------------------------------------------------------------------------
+    match /AuditLog/{logId} {
+      allow read: if isAdmin() || (isActiveEmployee() && hasPermission('audit.view'));
+      allow create: if (isActiveEmployee() || isAdmin()) &&
+        noPasswordSecrets(request.resource.data) &&
+        request.resource.data.keys().hasAll(['userId', 'timestamp', 'actionDescription']) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.timestamp is timestamp &&
+        isStr(request.resource.data.actionDescription, 3, 500);
+      allow update, delete: if false;
+    }
+
+    match /auth_events/{eventId} {
+      allow read: if isAdmin() || (isActiveEmployee() && (hasPermission('audit.view') || resource.data.uid == request.auth.uid));
+      allow create: if isSignedIn() &&
+        noPasswordSecrets(request.resource.data) &&
+        request.resource.data.keys().hasAll(['uid', 'outcome', 'createdAt']) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.outcome in [
+          'SUCCESS', 'DENIED', 'FAILED', 'FIRST_TIME_CREDENTIAL_LINKED',
+          'FIRST_LOGIN_PASSWORD_CHANGED', 'PASSWORD_CHANGED', 'PASSWORD_RESET_REQUESTED',
+          'SESSION_TIMEOUT', 'ADMIN_PRIVILEGE_GRANTED', 'ADMIN_PRIVILEGE_REVOKED'
+        ] &&
+        request.resource.data.createdAt is timestamp;
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

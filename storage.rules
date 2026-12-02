@@ -1,0 +1,58 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Default deny all unmatched paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Zero hardcoded email bypasses: Admin/Manager claims validated when custom claims are provisioned
+    function isAdmin() {
+      return isSignedIn() &&
+        'role' in request.auth.token &&
+        request.auth.token.role == 'ADMIN';
+    }
+
+    function isManagerOrAdmin() {
+      return isAdmin() || (
+        isSignedIn() &&
+        'role' in request.auth.token &&
+        request.auth.token.role in ['BM', 'CPA', 'COO', 'CEO', 'ADMIN']
+      );
+    }
+
+    // Lead KYC documents path: leads/{leadId}/documents/{fileName}
+    match /leads/{leadId}/documents/{fileName} {
+      allow read: if isSignedIn() && (
+        isManagerOrAdmin() ||
+        resource.metadata.ownerId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                    request.resource.size > 0 &&
+                    request.resource.size <= 5 * 1024 * 1024 &&
+                    (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf') &&
+                    request.resource.metadata.ownerId == request.auth.uid;
+
+      allow update, delete: if isSignedIn() && (
+        isManagerOrAdmin() ||
+        resource.metadata.ownerId == request.auth.uid
+      );
+    }
+
+    // Officer profile photos: users/{userId}/{fileName}
+    match /users/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isManagerOrAdmin());
+      allow write: if isSignedIn() &&
+                   (request.auth.uid == userId || isAdmin()) &&
+                   request.resource.size > 0 &&
+                   request.resource.size <= 2 * 1024 * 1024 &&
+                   request.resource.contentType.matches('image/.*');
+    }
+  }
+}

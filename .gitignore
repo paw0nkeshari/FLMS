@@ -1,0 +1,69 @@
+*.iml
+.gradle
+.kotlin
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+build/
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+.env
+debug.keystore
+*-debug.log
+.build-outputs
+node_modules
+dist
+_site
+*.apk
+*.aab
+audit-logs/
+secrets/
+*service-account*.json
+*credentials*.json
+*oauth-client*.json
+client_secret*.json
+*.pem
+*.p12
+
+
+
+# Additional FLMS repository security rules
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Firebase and Google private credentials
+**/*service-account*.json
+**/firebase-adminsdk-*.json
+**/*credentials*.json
+**/*oauth-client*.json
+**/client_secret*.json
+
+# Private keys and signing files
+**/*.pem
+**/*.key
+**/*.p8
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+**/*.mobileprovision
+
+# Local Firebase / Cloudflare runtime data
+**/.firebase/
+**/.wrangler/
+**/.dev.vars
+
+# Local logs and audit output
+**/*.log
+**/audit-logs/
+**/secrets/

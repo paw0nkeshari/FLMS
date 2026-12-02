@@ -1,0 +1,10 @@
+node_modules/
+audit-logs/
+secrets/
+.env
+*credentials*.json
+*storage*.json
+*service-account*.json
+*oauth-client*.json
+*.pem
+*.p12

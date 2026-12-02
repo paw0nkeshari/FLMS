@@ -1,0 +1,83 @@
+# FLMS Secure Media Gateway — Cloudflare Worker Configuration
+# RESTRICTED: Default environment is development. Production & Staging require explicit flags.
+
+name = "flms-media-gateway"
+main = "src/index.js"
+compatibility_date = "2026-06-01"
+workers_dev = true
+
+[vars]
+ENVIRONMENT = "development"
+FIREBASE_PROJECT_ID = "flms-local-emulator"
+FIRESTORE_DATABASE_ID = "flms-emulator-db"
+ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+DEFAULT_MAX_FILE_SIZE_BYTES = "5242880"
+DEFAULT_MONTHLY_UPLOAD_QUOTA_BYTES = "2147483648"
+DEFAULT_STORAGE_BUDGET_BYTES = "8589934592"
+DEFAULT_MONTHLY_CLASS_A_LIMIT = "900000"
+DEFAULT_MONTHLY_CLASS_B_LIMIT = "9000000"
+
+[durable_objects]
+bindings = [
+  { name = "QUOTA_COORDINATOR", class_name = "QuotaCoordinator" }
+]
+
+[[migrations]]
+tag = "v1"
+new_classes = ["QuotaCoordinator"]
+
+# =========================================================================
+# STAGING ENVIRONMENT (Use for real R2 staging integration & testing)
+# Command: npx wrangler deploy --env staging
+# =========================================================================
+[env.staging]
+name = "flms-media-gateway-staging"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+FIREBASE_PROJECT_ID = "flms-staging-2026"
+FIRESTORE_DATABASE_ID = "(default)"
+ALLOWED_ORIGINS = "http://localhost:5173,https://flms-staging.pages.dev"
+DEFAULT_MAX_FILE_SIZE_BYTES = "5242880"
+DEFAULT_MONTHLY_UPLOAD_QUOTA_BYTES = "2147483648"
+DEFAULT_STORAGE_BUDGET_BYTES = "8589934592"
+DEFAULT_MONTHLY_CLASS_A_LIMIT = "900000"
+DEFAULT_MONTHLY_CLASS_B_LIMIT = "9000000"
+
+[[env.staging.r2_buckets]]
+binding = "FLMS_MEDIA_BUCKET"
+bucket_name = "flms-private-media-staging"
+preview_bucket_name = "flms-private-media-staging-preview"
+
+[env.staging.durable_objects]
+bindings = [
+  { name = "QUOTA_COORDINATOR", class_name = "QuotaCoordinator" }
+]
+
+# =========================================================================
+# PRODUCTION ENVIRONMENT (RESTRICTED: Explicit deployment only)
+# Command: npx wrangler deploy --env production
+# =========================================================================
+[env.production]
+name = "flms-media-gateway"
+
+[env.production.vars]
+ENVIRONMENT = "production"
+FIREBASE_PROJECT_ID = "gen-lang-client-0724026716"
+FIRESTORE_DATABASE_ID = "ai-studio-android-flms-46aafe4a-4512-4aa5-a783-eaff5742c270"
+ALLOWED_ORIGINS = "https://gen-lang-client-0724026716.web.app,https://gen-lang-client-0724026716.firebaseapp.com"
+DEFAULT_MAX_FILE_SIZE_BYTES = "5242880"
+DEFAULT_MONTHLY_UPLOAD_QUOTA_BYTES = "2147483648"
+DEFAULT_STORAGE_BUDGET_BYTES = "8589934592"
+DEFAULT_MONTHLY_CLASS_A_LIMIT = "900000"
+DEFAULT_MONTHLY_CLASS_B_LIMIT = "9000000"
+
+[[env.production.r2_buckets]]
+binding = "FLMS_MEDIA_BUCKET"
+bucket_name = "flms-private-media-prod"
+preview_bucket_name = "flms-private-media-preview"
+
+[env.production.durable_objects]
+bindings = [
+  { name = "QUOTA_COORDINATOR", class_name = "QuotaCoordinator" }
+]

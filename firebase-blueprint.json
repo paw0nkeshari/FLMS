@@ -1,0 +1,487 @@
+{
+  "entities": {
+    "EmployeeProfile": {
+      "title": "EmployeeProfile",
+      "description": "Authenticated field officer, credit officer, or executive profile stored under /users/{userId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "employeeId": { "type": "string", "description": "Assigned company employee code (e.g., EMP-0142)." },
+        "name": { "type": "string", "description": "Employee full name." },
+        "email": { "type": "string", "description": "Work email address." },
+        "mobile": { "type": "string", "description": "Registered mobile number." },
+        "role": { "type": "string", "enum": ["RM", "LO", "BM", "CPA", "COO", "CEO", "ADMIN"], "description": "Employee role code." },
+        "designation": { "type": "string", "description": "Human-readable designation." },
+        "branchId": { "type": "string", "description": "Assigned branch ID." },
+        "branchName": { "type": "string", "description": "Assigned branch name." },
+        "area": { "type": "string", "description": "Assigned operational area." },
+        "reportsTo": { "type": "string", "description": "Reporting manager name." },
+        "reportsToUid": { "type": "string", "description": "Reporting manager UID." },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "INVITED"], "description": "Account lifecycle status enforced in Firestore rules." },
+        "joiningDate": { "type": "string", "description": "Date of joining (YYYY-MM-DD)." },
+        "monthlyTarget": { "type": "integer", "description": "Monthly lead target count." },
+        "monthlyVolumeTarget": { "type": "integer", "description": "Monthly disbursement volume target in INR." },
+        "biometricEnabled": { "type": "boolean", "description": "Biometric unlock preference." },
+        "notificationsEnabled": { "type": "boolean", "description": "Notifications preference." },
+        "darkThemeEnabled": { "type": "boolean", "description": "Dark theme preference." },
+        "photoBase64": { "type": "string", "description": "Compact JPEG Base64 profile photo for cross-device sync." },
+        "photoLocalPath": { "type": "string", "description": "Cached local file path for profile photo." },
+        "fcmToken": { "type": "string", "description": "Firebase Cloud Messaging device token." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "employeeId", "name", "email", "role", "designation", "branchId", "branchName", "reportsTo", "monthlyTarget", "biometricEnabled", "notificationsEnabled", "darkThemeEnabled", "createdAt", "updatedAt"]
+    },
+    "RoleDefinition": {
+      "title": "RoleDefinition",
+      "description": "Role metadata stored under /roles/{roleCode}.",
+      "type": "object",
+      "properties": {
+        "roleCode": { "type": "string", "enum": ["RM", "LO", "BM", "CPA", "COO", "CEO", "ADMIN"] },
+        "displayName": { "type": "string" },
+        "description": { "type": "string" },
+        "rank": { "type": "integer" },
+        "defaultScope": { "type": "string", "enum": ["OWN", "BRANCH", "GLOBAL"] },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["roleCode", "displayName", "defaultScope"]
+    },
+    "PermissionCatalogItem": {
+      "title": "PermissionCatalogItem",
+      "description": "Centralized feature permission metadata & global kill-switch stored under /permission_catalog/{permKey}.",
+      "type": "object",
+      "properties": {
+        "permKey": { "type": "string" },
+        "module": { "type": "string" },
+        "featureName": { "type": "string" },
+        "description": { "type": "string" },
+        "supportedActions": { "type": "array", "items": { "type": "string" } },
+        "defaultScope": { "type": "string", "enum": ["OWN", "BRANCH", "GLOBAL"] },
+        "featureEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["permKey", "module", "featureName", "featureEnabled"]
+    },
+    "RolePermissionsDoc": {
+      "title": "RolePermissionsDoc",
+      "description": "Role-level permission matrix stored under /role_permissions/{roleCode}.",
+      "type": "object",
+      "properties": {
+        "roleCode": { "type": "string" },
+        "permissions": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["roleCode", "permissions"]
+    },
+    "UserPermissionsDoc": {
+      "title": "UserPermissionsDoc",
+      "description": "Individual employee permission overrides superseding role defaults stored under /user_permissions/{userId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "overrides": { "type": "object" },
+        "branchAccessIds": { "type": "array", "items": { "type": "string" } },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["userId", "overrides"]
+    },
+    "EmployeeInvite": {
+      "title": "EmployeeInvite",
+      "description": "Pre-provisioned employee onboarding record stored under /employee_invites/{inviteId}.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "mobile": { "type": "string" },
+        "role": { "type": "string", "enum": ["RM", "LO", "BM", "CPA", "COO", "CEO", "ADMIN"] },
+        "designation": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "area": { "type": "string" },
+        "reportsTo": { "type": "string" },
+        "reportsToUid": { "type": "string" },
+        "joiningDate": { "type": "string" },
+        "monthlyTarget": { "type": "integer" },
+        "monthlyVolumeTarget": { "type": "integer" },
+        "status": { "type": "string", "enum": ["INVITED", "CLAIMED"] },
+        "invitedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "employeeId", "role", "branchId", "branchName", "status"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable security and governance audit log stored under /admin_audit_logs/{logId}.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "action": { "type": "string" },
+        "previousValue": { "type": "object" },
+        "newValue": { "type": "object" },
+        "reason": { "type": "string" },
+        "category": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "targetType", "targetId", "action", "reason", "createdAt"]
+    },
+    "SystemSettingsDoc": {
+      "title": "SystemSettingsDoc",
+      "description": "Shared enterprise configuration stored under /system_settings/{settingId}.",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string" },
+        "defaultMonthlyLeadTarget": { "type": "integer" },
+        "defaultMonthlyVolumeTarget": { "type": "integer" },
+        "pipelineStages": { "type": "array", "items": { "type": "string" } },
+        "slaPendingDocsHours": { "type": "integer" },
+        "notificationsEnabled": { "type": "boolean" },
+        "panMaskingEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string" }
+      }
+    },
+    "BranchConfig": {
+      "title": "BranchConfig",
+      "description": "Branch configuration document.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "city": { "type": "string" },
+        "state": { "type": "string" },
+        "managerUid": { "type": "string" },
+        "managerName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "city", "state", "active", "createdAt"]
+    },
+    "AreaConfig": {
+      "title": "AreaConfig",
+      "description": "Area configuration nested under a branch.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string" },
+        "name": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "name", "pinCode", "active", "createdAt"]
+    },
+    "LoanCatalogItem": {
+      "title": "LoanCatalogItem",
+      "description": "Configurable loan product hierarchy item.",
+      "type": "object",
+      "properties": {
+        "productType": { "type": "string" },
+        "productCategory": { "type": "string" },
+        "product": { "type": "string" },
+        "productCode": { "type": "string" },
+        "purpose": { "type": "string" },
+        "subPurpose": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productType", "productCategory", "product", "productCode", "purpose", "subPurpose", "active", "createdAt"]
+    },
+    "DsaPartner": {
+      "title": "DsaPartner",
+      "description": "Direct Selling Agent partner managed in Admin/Manager Portal.",
+      "type": "object",
+      "properties": {
+        "dsaCode": { "type": "string" },
+        "name": { "type": "string" },
+        "mobile": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "commissionRatePercent": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dsaCode", "name", "mobile", "branchId", "branchName", "commissionRatePercent", "active", "createdAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Field loan lead record shared across Android, Staff Web App, and Admin Panel.",
+      "type": "object",
+      "properties": {
+        "leadNumber": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "area": { "type": "string" },
+        "dsaId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "mobile": { "type": "string" },
+        "panNumber": { "type": "string" },
+        "entityType": { "type": "string" },
+        "incorporationDate": { "type": "string" },
+        "premisesType": { "type": "string" },
+        "businessLocation": { "type": "string" },
+        "addressLine": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "city": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "gpsAccuracyMeters": { "type": "number" },
+        "gpsCapturedAt": { "type": "string" },
+        "productType": { "type": "string" },
+        "productCategory": { "type": "string" },
+        "product": { "type": "string" },
+        "productCode": { "type": "string" },
+        "purpose": { "type": "string" },
+        "subPurpose": { "type": "string" },
+        "loanAmount": { "type": "integer" },
+        "sanctionedAmount": { "type": "integer" },
+        "disbursedAmount": { "type": "integer" },
+        "disbursedAt": { "type": "string", "format": "date-time" },
+        "dsaCommissionPercent": { "type": "number" },
+        "dsaCommissionAmount": { "type": "integer" },
+        "dsaPayoutStatus": { "type": "string", "enum": ["NOT_APPLICABLE", "PENDING", "APPROVED", "PAID"] },
+        "status": { "type": "string", "enum": ["NEW", "CONTACTED", "INTERESTED", "DOCUMENTS", "UNDERWRITING", "APPROVED", "DISBURSED", "REJECTED"] },
+        "nextFollowUpAt": { "type": "string", "format": "date-time" },
+        "nextFollowUpLabel": { "type": "string" },
+        "nextFollowUpType": { "type": "string" },
+        "lastRemark": { "type": "string" },
+        "kycConsentGiven": { "type": "boolean" },
+        "kycConsentAt": { "type": "string", "format": "date-time" },
+        "attachedEmiAmount": { "type": "integer" },
+        "attachedInterestRate": { "type": "number" },
+        "attachedTenureMonths": { "type": "integer" },
+        "attachedFoirPercent": { "type": "number" },
+        "syncStatus": { "type": "string", "enum": ["SYNCED", "PENDING_SYNC"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["leadNumber", "ownerId", "ownerName", "branchId", "branchName", "area", "customerName", "mobile", "entityType", "premisesType", "businessLocation", "addressLine", "pinCode", "city", "state", "district", "productType", "productCategory", "product", "productCode", "purpose", "subPurpose", "loanAmount", "status", "kycConsentGiven", "syncStatus", "createdAt", "updatedAt"]
+    },
+    "LeadHistoryEntry": {
+      "title": "LeadHistoryEntry",
+      "description": "Immutable audit history and follow-up log under /leads/{leadId}/history/{historyId}.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "type": { "type": "string", "enum": ["CREATED", "STATUS_CHANGE", "FOLLOW_UP", "CALCULATOR_ATTACHED", "CALL_LOG", "WHATSAPP_LOG", "KYC_REVIEW", "REASSIGNED", "DISBURSEMENT", "SITE_VISIT", "PAN_UNMASKED", "BULK_REJECTED", "BULK_REASSIGNED"] },
+        "status": { "type": "string" },
+        "remark": { "type": "string" },
+        "followUpDateLabel": { "type": "string" },
+        "followUpType": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "type", "status", "remark", "actorName", "actorId", "createdAt"]
+    },
+    "LeadDocumentMeta": {
+      "title": "LeadDocumentMeta",
+      "description": "Confidential live photo & KYC document metadata under /leads/{leadId}/documents/{docId}.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "docType": { "type": "string", "enum": ["LIVE_PROFILE_PHOTO", "LIVE_BUSINESS_PHOTO", "PAN_CARD", "AADHAAR_FRONT", "AADHAAR_BACK", "ADDRESS_PROOF"] },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "localPath": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "checksumSha256": { "type": "string" },
+        "previewBase64": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["PENDING", "VERIFIED", "REJECTED"] },
+        "rejectionReason": { "type": "string" },
+        "reviewedBy": { "type": "string" },
+        "consentVerified": { "type": "boolean" },
+        "captureSource": { "type": "string", "enum": ["CAMERA_ONLY", "DOCUMENT_PICKER"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "docType", "fileName", "mimeType", "sizeBytes", "localPath", "storagePath", "checksumSha256", "consentVerified", "captureSource", "createdAt"]
+    },
+    "FieldTask": {
+      "title": "FieldTask",
+      "description": "Field officer task or follow-up reminder.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "leadId": { "type": "string" },
+        "leadNumber": { "type": "string" },
+        "customerName": { "type": "string" },
+        "title": { "type": "string" },
+        "taskType": { "type": "string", "enum": ["CALL", "DOCS", "VISIT", "KYC", "SYNC"] },
+        "dueAt": { "type": "string", "format": "date-time" },
+        "dueLabel": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "leadId", "leadNumber", "customerName", "title", "taskType", "dueLabel", "completed", "createdAt", "updatedAt"]
+    },
+    "FlmsAlert": {
+      "title": "FlmsAlert",
+      "description": "Real-time notification alert for status updates, KYC rejections, reassignments, and overdue follow-ups.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string" },
+        "leadId": { "type": "string" },
+        "leadNumber": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "alertType": { "type": "string", "enum": ["STATUS_UPDATE", "KYC_REJECTED", "LEAD_ASSIGNED", "TASK_OVERDUE", "DISBURSEMENT", "SYSTEM"] },
+        "read": { "type": "boolean" },
+        "actorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "title", "message", "alertType", "read", "actorName", "createdAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily GPS-verified shift check-in and check-out record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "status": { "type": "string", "enum": ["CHECKED_IN", "CHECKED_OUT"] },
+        "checkInAt": { "type": "string", "format": "date-time" },
+        "checkInLat": { "type": "number" },
+        "checkInLng": { "type": "number" },
+        "checkInAccuracyMeters": { "type": "number" },
+        "checkInAddress": { "type": "string" },
+        "checkOutAt": { "type": "string", "format": "date-time" },
+        "checkOutLat": { "type": "number" },
+        "checkOutLng": { "type": "number" },
+        "checkOutAddress": { "type": "string" },
+        "visitCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "employeeName", "branchId", "branchName", "dateKey", "status", "checkInAt", "checkInLat", "checkInLng", "visitCount", "createdAt", "updatedAt"]
+    },
+    "SiteVisitLog": {
+      "title": "SiteVisitLog",
+      "description": "Geo-tagged customer site visit check-in log.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "leadId": { "type": "string" },
+        "leadNumber": { "type": "string" },
+        "customerName": { "type": "string" },
+        "branchName": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "distanceFromLeadMeters": { "type": "integer" },
+        "notes": { "type": "string" },
+        "checkedInAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerName", "leadId", "leadNumber", "customerName", "branchName", "latitude", "longitude", "notes", "checkedInAt"]
+    },
+    "LeadSequenceCounter": {
+      "title": "LeadSequenceCounter",
+      "description": "Monotonic backend counter for generating unique FLMS lead numbers.",
+      "type": "object",
+      "properties": {
+        "nextNumber": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nextNumber", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/EmployeeProfile" },
+      "description": "Employee profile, role, branch mapping, status, and preferences."
+    },
+    "/roles/{roleCode}": {
+      "schema": { "$ref": "#/entities/RoleDefinition" },
+      "description": "Enterprise role definitions (RM, LO, BM, CPA, COO, CEO, ADMIN)."
+    },
+    "/permission_catalog/{permKey}": {
+      "schema": { "$ref": "#/entities/PermissionCatalogItem" },
+      "description": "Centralized feature checkpoint catalog and global kill-switches."
+    },
+    "/role_permissions/{roleCode}": {
+      "schema": { "$ref": "#/entities/RolePermissionsDoc" },
+      "description": "Role-level default permission matrix."
+    },
+    "/user_permissions/{userId}": {
+      "schema": { "$ref": "#/entities/UserPermissionsDoc" },
+      "description": "Individual employee permission overrides superseding role defaults."
+    },
+    "/employee_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/EmployeeInvite" },
+      "description": "Pre-provisioned employee onboarding invitations."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable admin, permission, employee, KYC, and security audit trail."
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettingsDoc" },
+      "description": "Shared enterprise configuration across Android, Staff Web App, and Admin Panel."
+    },
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/BranchConfig" },
+      "description": "Configurable branch directory."
+    },
+    "/branches/{branchId}/areas/{areaId}": {
+      "schema": { "$ref": "#/entities/AreaConfig" },
+      "description": "Configurable area directory scoped to a branch."
+    },
+    "/loan_catalog/{catalogId}": {
+      "schema": { "$ref": "#/entities/LoanCatalogItem" },
+      "description": "Configurable loan product hierarchy."
+    },
+    "/dsa_partners/{dsaId}": {
+      "schema": { "$ref": "#/entities/DsaPartner" },
+      "description": "DSA partner directory and commission rates."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/LeadSequenceCounter" },
+      "description": "Trusted atomic lead ID sequence counter."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Loan leads owned by field officers."
+    },
+    "/leads/{leadId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/LeadHistoryEntry" },
+      "description": "Immutable lead audit trail and follow-up notes."
+    },
+    "/leads/{leadId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/LeadDocumentMeta" },
+      "description": "Confidential KYC and live photo document metadata."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/FieldTask" },
+      "description": "Field tasks, call reminders, site visits, and KYC items."
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/FlmsAlert" },
+      "description": "Real-time notifications for lead status, KYC review, reassignments, and overdue alerts."
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily GPS shift check-in and check-out logs."
+    },
+    "/site_visits/{visitId}": {
+      "schema": { "$ref": "#/entities/SiteVisitLog" },
+      "description": "Geo-tagged customer site visit check-ins."
+    }
+  }
+}
