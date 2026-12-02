@@ -1,3 +1,14 @@
+/*
+ * File: permissions.js
+ * Application: FLMS Admin Control Panel
+ * Module: Centralized RBAC Catalog, Precedence Evaluator & Audit Logger
+ * Purpose: Defines the single source of truth for FLMS roles, permission catalog keys,
+ *          granular actions (including assign/reassign), evaluation precedence
+ *          (Kill-Switch > Admin > Employee Override > Branch Override > Role > Default),
+ *          and append-only audit log writing to Firestore.
+ * Security Note: UI checks mirror firestore.rules; rules always remain authoritative server-side.
+ */
+
 import {
   doc,
   getDoc,
@@ -5,14 +16,26 @@ import {
   collection,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { normalizeInviteId as sharedNormalizeInviteId, UI_FIELD_CATALOG } from "../../shared/flms-config.js";
+import { recordAuditLog } from "../../shared/flms-audit.js";
 
-export const ALL_ACTIONS = ["view", "create", "edit", "delete", "approve", "reject", "export"];
+export const ALL_ACTIONS = [
+  "view",
+  "create",
+  "edit",
+  "delete",
+  "approve",
+  "reject",
+  "assign",
+  "reassign",
+  "export"
+];
 
 export const DEFAULT_ROLES = [
   {
     roleCode: "RM",
     displayName: "Relationship Manager",
-    description: "Field officer capturing leads, site visits, KYC documents, and daily attendance.",
+    description: "Field officer capturing leads, site visits, KYC documents, and assigned follow-up tasks.",
     rank: 10,
     defaultScope: "OWN",
     systemProtected: true
@@ -36,7 +59,7 @@ export const DEFAULT_ROLES = [
   {
     roleCode: "BM",
     displayName: "Branch Manager",
-    description: "Manages branch team performance, lead reassignment, KYC review, and site visits.",
+    description: "Manages branch team performance, lead assignment, KYC review, and site visits.",
     rank: 60,
     defaultScope: "BRANCH",
     systemProtected: true
@@ -82,7 +105,7 @@ export const PERMISSION_CATALOG = [
     module: "Leads",
     featureName: "View Leads Pipeline",
     description: "View assigned leads (OWN), branch leads (BRANCH), or organization-wide leads (GLOBAL).",
-    supportedActions: ["view"],
+    supportedActions: ["view", "export"],
     defaultScope: "OWN",
     featureEnabled: true
   },
@@ -90,7 +113,7 @@ export const PERMISSION_CATALOG = [
     permKey: "leads.create",
     module: "Leads",
     featureName: "Create New Lead",
-    description: "Capture and submit new field loan applications across web and Android.",
+    description: "Capture and submit new field loan applications across Web and Android.",
     supportedActions: ["create"],
     defaultScope: "OWN",
     featureEnabled: true
@@ -100,16 +123,16 @@ export const PERMISSION_CATALOG = [
     module: "Leads",
     featureName: "Update Lead & Follow-ups",
     description: "Update lead stages, remarks, follow-ups, and disbursement figures.",
-    supportedActions: ["edit"],
+    supportedActions: ["edit", "approve", "reject"],
     defaultScope: "OWN",
     featureEnabled: true
   },
   {
     permKey: "leads.reassign",
     module: "Leads",
-    featureName: "Reassign Lead Owner",
-    description: "Reassign single or bulk leads between officers and branches.",
-    supportedActions: ["edit", "approve"],
+    featureName: "Assign & Reassign Lead Owner",
+    description: "Assign or reassign single/bulk leads between officers and branches.",
+    supportedActions: ["edit", "assign", "reassign", "approve"],
     defaultScope: "BRANCH",
     featureEnabled: true
   },
@@ -150,20 +173,47 @@ export const PERMISSION_CATALOG = [
     featureEnabled: true
   },
   {
-    permKey: "attendance.checkin",
-    module: "Attendance",
-    featureName: "GPS Shift Check-In / Check-Out",
-    description: "Record daily GPS shift attendance and customer site visits.",
-    supportedActions: ["view", "create", "edit"],
+    permKey: "tasks.view",
+    module: "Tasks",
+    featureName: "View Follow-Up & Operational Tasks",
+    description: "View assigned tasks, priority badges, due dates, and overdue indicators.",
+    supportedActions: ["view"],
     defaultScope: "OWN",
     featureEnabled: true
   },
   {
-    permKey: "attendance.team_view",
-    module: "Attendance",
-    featureName: "View Team Attendance & Map",
-    description: "Inspect field officer attendance logs and geo-tagged site visit pins.",
-    supportedActions: ["view", "export"],
+    permKey: "tasks.create",
+    module: "Tasks",
+    featureName: "Create Self Tasks",
+    description: "Create new follow-up, call, visit, or document collection tasks.",
+    supportedActions: ["create"],
+    defaultScope: "OWN",
+    featureEnabled: true
+  },
+  {
+    permKey: "tasks.edit",
+    module: "Tasks",
+    featureName: "Edit Task Status & Progress",
+    description: "Update task progress (OPEN, IN_PROGRESS, COMPLETED), notes, and due dates.",
+    supportedActions: ["edit"],
+    defaultScope: "OWN",
+    featureEnabled: true
+  },
+  {
+    permKey: "tasks.assign",
+    module: "Tasks",
+    featureName: "Assign & Reassign Tasks",
+    description: "Delegate or reassign operational tasks across branch officers and teams.",
+    supportedActions: ["create", "assign", "reassign"],
+    defaultScope: "BRANCH",
+    featureEnabled: true
+  },
+  {
+    permKey: "tasks.manage",
+    module: "Tasks",
+    featureName: "Task Administration & Oversight",
+    description: "Edit, prioritize, reassign, or manage tasks across branch or organization.",
+    supportedActions: ["view", "create", "edit", "assign", "reassign", "delete"],
     defaultScope: "BRANCH",
     featureEnabled: true
   },
@@ -180,7 +230,7 @@ export const PERMISSION_CATALOG = [
     permKey: "reports.view",
     module: "Reports",
     featureName: "Analytics & MIS Reports",
-    description: "View employee, branch, product, conversion, and disbursement reports.",
+    description: "View employee, branch, product, conversion, task, and disbursement reports.",
     supportedActions: ["view"],
     defaultScope: "BRANCH",
     featureEnabled: true
@@ -189,16 +239,34 @@ export const PERMISSION_CATALOG = [
     permKey: "reports.export",
     module: "Reports",
     featureName: "Export CSV / MIS Downloads",
-    description: "Download CSV MIS exports from Leads, KYC, Attendance, and Reports.",
+    description: "Download CSV MIS exports from Leads, KYC, Tasks, and Reports.",
     supportedActions: ["export"],
     defaultScope: "BRANCH",
+    featureEnabled: true
+  },
+  {
+    permKey: "products.manage",
+    module: "Products",
+    featureName: "Manage Loan Products Catalog",
+    description: "Create, edit, enable/disable, archive, and safely delete loan products.",
+    supportedActions: ["view", "create", "edit", "delete"],
+    defaultScope: "GLOBAL",
     featureEnabled: true
   },
   {
     permKey: "branches.manage",
     module: "Organization",
     featureName: "Manage Branches & Areas",
-    description: "Create/update branches, pin codes, service areas, and branch managers.",
+    description: "Create/update branches, pin codes, service areas, transfers, and managers.",
+    supportedActions: ["view", "create", "edit", "assign", "delete"],
+    defaultScope: "GLOBAL",
+    featureEnabled: true
+  },
+  {
+    permKey: "geo.manage",
+    module: "Geography",
+    featureName: "Manage Geographic Hierarchy",
+    description: "Manage countries, states, districts, branches, localities, and PIN mappings.",
     supportedActions: ["view", "create", "edit", "delete"],
     defaultScope: "GLOBAL",
     featureEnabled: true
@@ -206,18 +274,27 @@ export const PERMISSION_CATALOG = [
   {
     permKey: "employees.manage",
     module: "Employees",
-    featureName: "Manage Employees & Invites",
-    description: "Invite employees, edit targets/assignments, and activate or deactivate staff.",
-    supportedActions: ["view", "create", "edit", "delete"],
+    featureName: "Manage Employees & Login Provisioning",
+    description: "Provision employee Login IDs, rotating temp passwords, targets, and account status.",
+    supportedActions: ["view", "create", "edit", "assign", "delete"],
     defaultScope: "GLOBAL",
     featureEnabled: true
   },
   {
     permKey: "permissions.manage",
     module: "Security",
-    featureName: "Centralized Permission Control",
-    description: "Configure role permissions, user overrides, and global feature kill-switches.",
+    featureName: "Centralized Permission & Field Control",
+    description: "Configure role matrices, employee/branch overrides, page/field visibility, and kill-switches.",
     supportedActions: ["view", "create", "edit", "delete", "approve"],
+    defaultScope: "GLOBAL",
+    featureEnabled: true
+  },
+  {
+    permKey: "admins.manage",
+    module: "Security",
+    featureName: "Admin Privilege Governance",
+    description: "Grant or revoke delegated Admin panel privileges while protecting Primary Owner lock.",
+    supportedActions: ["view", "create", "edit", "delete"],
     defaultScope: "GLOBAL",
     featureEnabled: true
   },
@@ -225,7 +302,7 @@ export const PERMISSION_CATALOG = [
     permKey: "audit.view",
     module: "Security",
     featureName: "Audit & Security Center",
-    description: "Inspect immutable admin activity logs, permission changes, and auth events.",
+    description: "Inspect immutable admin activity logs, password reset queue, and auth events.",
     supportedActions: ["view", "export"],
     defaultScope: "GLOBAL",
     featureEnabled: true
@@ -233,8 +310,8 @@ export const PERMISSION_CATALOG = [
   {
     permKey: "settings.manage",
     module: "Settings",
-    featureName: "System, Catalog & DSA Settings",
-    description: "Configure loan products, DSA partners, SLA thresholds, and targets.",
+    featureName: "System, Master Options & DSA Settings",
+    description: "Configure system policies, master dropdown options, SLA thresholds, and DSA partners.",
     supportedActions: ["view", "create", "edit", "delete"],
     defaultScope: "GLOBAL",
     featureEnabled: true
@@ -249,6 +326,7 @@ function makePermEntry(effect, actionsList, scope) {
   return { effect, actions, scope };
 }
 
+/** Builds clean default RBAC matrix for a role when Firestore doc is not yet customized. */
 export function buildDefaultRolePermissions(roleCode) {
   const map = {};
   for (const item of PERMISSION_CATALOG) {
@@ -261,38 +339,48 @@ export function buildDefaultRolePermissions(roleCode) {
     map["leads.create"] = makePermEntry("ALLOW", ["create"], "OWN");
     map["leads.edit"] = makePermEntry("ALLOW", ["edit"], "OWN");
     map["kyc.upload"] = makePermEntry("ALLOW", ["create", "edit"], "OWN");
-    map["attendance.checkin"] = makePermEntry("ALLOW", ["view", "create", "edit"], "OWN");
+    map["tasks.view"] = makePermEntry("ALLOW", ["view"], "OWN");
+    map["tasks.create"] = makePermEntry("ALLOW", ["create"], "OWN");
+    map["tasks.edit"] = makePermEntry("ALLOW", ["edit"], "OWN");
     map["calculators.use"] = makePermEntry("ALLOW", ["view", "create"], "OWN");
   } else if (roleCode === "CPA") {
     map["dashboard.view"] = makePermEntry("ALLOW", ["view"], "BRANCH");
     map["leads.view"] = makePermEntry("ALLOW", ["view"], "BRANCH");
-    map["leads.edit"] = makePermEntry("ALLOW", ["edit"], "BRANCH");
+    map["leads.edit"] = makePermEntry("ALLOW", ["edit", "approve", "reject"], "BRANCH");
     map["kyc.review"] = makePermEntry("ALLOW", ["view", "approve", "reject"], "BRANCH");
     map["kyc.pan_unmask"] = makePermEntry("ALLOW", ["view"], "BRANCH");
+    map["tasks.view"] = makePermEntry("ALLOW", ["view"], "BRANCH");
+    map["tasks.create"] = makePermEntry("ALLOW", ["create"], "BRANCH");
+    map["tasks.edit"] = makePermEntry("ALLOW", ["edit"], "BRANCH");
     map["calculators.use"] = makePermEntry("ALLOW", ["view", "create"], "BRANCH");
     map["reports.view"] = makePermEntry("ALLOW", ["view"], "BRANCH");
   } else if (roleCode === "BM") {
     map["dashboard.view"] = makePermEntry("ALLOW", ["view", "export"], "BRANCH");
-    map["leads.view"] = makePermEntry("ALLOW", ["view"], "BRANCH");
+    map["leads.view"] = makePermEntry("ALLOW", ["view", "export"], "BRANCH");
     map["leads.create"] = makePermEntry("ALLOW", ["create"], "BRANCH");
-    map["leads.edit"] = makePermEntry("ALLOW", ["edit"], "BRANCH");
-    map["leads.reassign"] = makePermEntry("ALLOW", ["edit", "approve"], "BRANCH");
+    map["leads.edit"] = makePermEntry("ALLOW", ["edit", "approve", "reject"], "BRANCH");
+    map["leads.reassign"] = makePermEntry("ALLOW", ["edit", "assign", "reassign", "approve"], "BRANCH");
     map["kyc.upload"] = makePermEntry("ALLOW", ["create", "edit"], "BRANCH");
     map["kyc.review"] = makePermEntry("ALLOW", ["view", "approve", "reject"], "BRANCH");
     map["kyc.pan_unmask"] = makePermEntry("ALLOW", ["view"], "BRANCH");
-    map["attendance.checkin"] = makePermEntry("ALLOW", ["view", "create", "edit"], "OWN");
-    map["attendance.team_view"] = makePermEntry("ALLOW", ["view", "export"], "BRANCH");
+    map["tasks.view"] = makePermEntry("ALLOW", ["view"], "BRANCH");
+    map["tasks.create"] = makePermEntry("ALLOW", ["create"], "BRANCH");
+    map["tasks.edit"] = makePermEntry("ALLOW", ["edit"], "BRANCH");
+    map["tasks.assign"] = makePermEntry("ALLOW", ["create", "assign", "reassign"], "BRANCH");
+    map["tasks.manage"] = makePermEntry("ALLOW", ["view", "create", "edit", "assign", "reassign"], "BRANCH");
     map["calculators.use"] = makePermEntry("ALLOW", ["view", "create"], "BRANCH");
     map["reports.view"] = makePermEntry("ALLOW", ["view"], "BRANCH");
     map["reports.export"] = makePermEntry("ALLOW", ["export"], "BRANCH");
   } else if (roleCode === "COO" || roleCode === "CEO") {
     for (const item of PERMISSION_CATALOG) {
-      if (!["permissions.manage", "leads.delete", "settings.manage"].includes(item.permKey)) {
+      if (!["permissions.manage", "admins.manage", "leads.delete", "settings.manage"].includes(item.permKey)) {
         map[item.permKey] = makePermEntry("ALLOW", item.supportedActions, "GLOBAL");
       }
     }
     map["employees.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");
     map["branches.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");
+    map["geo.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");
+    map["products.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");
     map["settings.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");
   } else if (roleCode === "ADMIN") {
     for (const item of PERMISSION_CATALOG) {
@@ -302,27 +390,50 @@ export function buildDefaultRolePermissions(roleCode) {
   return map;
 }
 
-export function evaluatePermission({ roleCode, isAdminFlag, catalogMap, rolePermsMap, userOverridesMap, permKey, action = "view" }) {
+/**
+ * Evaluates effective permission using strict enterprise precedence:
+ * 1. Global Feature Kill-Switch
+ * 2. Admin override safety lock
+ * 3. Individual Employee Override (/user_permissions/{uid})
+ * 4. Branch Override (/branch_permissions/{branchId})
+ * 5. Role Permission Matrix (/role_permissions/{role})
+ * 6. Built-in fallback matrix
+ */
+export function evaluatePermission({
+  roleCode,
+  isAdminFlag,
+  catalogMap,
+  rolePermsMap,
+  branchOverridesMap,
+  userOverridesMap,
+  permKey,
+  action = "view"
+}) {
   const cat = catalogMap?.[permKey];
-  // 1. Global kill-switch (Admins can still view permissions center to re-enable it)
   if (cat && cat.featureEnabled === false && permKey !== "permissions.manage") {
     return { allowed: false, scope: "OWN", source: "FEATURE_DISABLED" };
   }
-  // 2. Super Admin safety guarantee for control plane
   if (isAdminFlag || roleCode === "ADMIN") {
     return { allowed: true, scope: "GLOBAL", source: "ADMIN" };
   }
-  // 3. Individual Employee Override
-  const overrideEntry = userOverridesMap?.[permKey];
-  if (overrideEntry) {
-    const actionAllowed = overrideEntry.effect === "ALLOW" && (!overrideEntry.actions || overrideEntry.actions[action] !== false);
+  const userEntry = userOverridesMap?.[permKey];
+  if (userEntry) {
+    const actionAllowed = userEntry.effect === "ALLOW" && (!userEntry.actions || userEntry.actions[action] !== false);
     return {
       allowed: actionAllowed,
-      scope: overrideEntry.scope || cat?.defaultScope || "OWN",
+      scope: userEntry.scope || cat?.defaultScope || "OWN",
       source: "USER_OVERRIDE"
     };
   }
-  // 4. Role Default Matrix
+  const branchEntry = branchOverridesMap?.[permKey];
+  if (branchEntry) {
+    const actionAllowed = branchEntry.effect === "ALLOW" && (!branchEntry.actions || branchEntry.actions[action] !== false);
+    return {
+      allowed: actionAllowed,
+      scope: branchEntry.scope || cat?.defaultScope || "BRANCH",
+      source: "BRANCH_OVERRIDE"
+    };
+  }
   const roleEntry = rolePermsMap?.[permKey];
   if (roleEntry) {
     const actionAllowed = roleEntry.effect === "ALLOW" && (!roleEntry.actions || roleEntry.actions[action] !== false);
@@ -332,7 +443,6 @@ export function evaluatePermission({ roleCode, isAdminFlag, catalogMap, rolePerm
       source: "ROLE_DEFAULT"
     };
   }
-  // 5. Fallback to built-in default for role
   const fallback = buildDefaultRolePermissions(roleCode || "RM")[permKey];
   if (fallback) {
     return {
@@ -344,6 +454,7 @@ export function evaluatePermission({ roleCode, isAdminFlag, catalogMap, rolePerm
   return { allowed: false, scope: "OWN", source: "DENY_DEFAULT" };
 }
 
+/** Seeds baseline roles, permission catalog, and system settings idempotently when Admin enters. */
 export async function ensureDefaultPermissionsSeeded(db, actorName, actorUid) {
   for (const roleDef of DEFAULT_ROLES) {
     const rRef = doc(db, "roles", roleDef.roleCode);
@@ -378,7 +489,7 @@ export async function ensureDefaultPermissionsSeeded(db, actorName, actorUid) {
       companyName: "FLMS Enterprise Lending",
       defaultMonthlyLeadTarget: 20,
       defaultMonthlyVolumeTarget: 5000000,
-      pipelineStages: ["NEW", "CONTACTED", "INTERESTED", "DOCUMENTS", "UNDERWRITING", "APPROVED", "DISBURSED", "REJECTED"],
+      pipelineStages: ["OPEN", "PENDING", "APPROVED", "REJECTED"],
       slaPendingDocsHours: 48,
       notificationsEnabled: true,
       panMaskingEnabled: true,
@@ -398,7 +509,20 @@ export async function ensureDefaultPermissionsSeeded(db, actorName, actorUid) {
   }
 }
 
-export async function writeAuditLog(db, { actorUid, actorName, targetType, targetId, action, previousValue = null, newValue = null, reason, category = "SYSTEM" }) {
+/** Appends an immutable governance audit entry; throws if Firestore rejects the write. */
+export async function writeAuditLog(db, {
+  actorUid,
+  actorName,
+  targetType,
+  targetId,
+  action,
+  previousValue = null,
+  newValue = null,
+  reason,
+  category = "SYSTEM"
+}) {
+  const cleanReason = String(reason || "Administrative update").trim();
+  const safeReason = cleanReason.length >= 3 ? cleanReason.slice(0, 500) : "Administrative action";
   const logRef = doc(collection(db, "admin_audit_logs"));
   await setDoc(logRef, {
     actorUid,
@@ -408,12 +532,66 @@ export async function writeAuditLog(db, { actorUid, actorName, targetType, targe
     action: String(action || "UPDATED").slice(0, 80),
     previousValue: previousValue || {},
     newValue: newValue || {},
-    reason: String(reason || "Administrative update").slice(0, 500),
+    reason: safeReason,
     category: String(category || "SYSTEM").slice(0, 40),
     createdAt: serverTimestamp()
   });
+  await recordAuditLog(db, {
+    userId: actorUid,
+    actionDescription: `[${String(category || "SYSTEM")}] ${String(action || "UPDATED")} ${String(targetType || "SYSTEM")}:${String(targetId || "global")} — ${safeReason}`,
+    actorName: String(actorName || "Admin"),
+    portal: "ADMIN_PANEL",
+    category: String(category || "SYSTEM"),
+    action: String(action || "UPDATED"),
+    targetType: String(targetType || "SYSTEM"),
+    targetId: String(targetId || "global")
+  }).catch(() => {});
 }
 
-export function normalizeInviteId(email) {
-  return ("inv_" + String(email || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "_")).slice(0, 120);
+export { UI_FIELD_CATALOG };
+
+/** Evaluates Page/Section/Field UI visibility, requiredness, and editability (Employee > Branch > Role > Default). */
+export function evaluateFieldConfig({ roleCode, branchId, uid, fieldConfigsMap = {}, fieldKey }) {
+  const cat = UI_FIELD_CATALOG.find((f) => f.key === fieldKey) || {
+    key: fieldKey,
+    defaultVisible: true,
+    defaultRequired: false,
+    defaultEditable: true
+  };
+  const base = {
+    visible: cat.defaultVisible !== false,
+    required: Boolean(cat.defaultRequired),
+    editable: cat.defaultEditable !== false,
+    source: "CATALOG_DEFAULT"
+  };
+  const roleDoc = fieldConfigsMap[`ROLE_${roleCode}`]?.fields?.[fieldKey];
+  if (roleDoc) {
+    Object.assign(base, {
+      visible: roleDoc.visible !== false,
+      required: Boolean(roleDoc.required),
+      editable: roleDoc.editable !== false,
+      source: `ROLE_${roleCode}`
+    });
+  }
+  const brDoc = branchId ? fieldConfigsMap[`BRANCH_${branchId}`]?.fields?.[fieldKey] : null;
+  if (brDoc) {
+    Object.assign(base, {
+      visible: brDoc.visible !== false,
+      required: Boolean(brDoc.required),
+      editable: brDoc.editable !== false,
+      source: `BRANCH_${branchId}`
+    });
+  }
+  const empDoc = uid ? fieldConfigsMap[`EMP_${uid}`]?.fields?.[fieldKey] : null;
+  if (empDoc) {
+    Object.assign(base, {
+      visible: empDoc.visible !== false,
+      required: Boolean(empDoc.required),
+      editable: empDoc.editable !== false,
+      source: `EMP_${uid}`
+    });
+  }
+  return base;
 }
+
+export const normalizeInviteId = sharedNormalizeInviteId;

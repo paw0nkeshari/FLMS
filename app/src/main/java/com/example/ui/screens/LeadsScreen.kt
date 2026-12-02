@@ -69,12 +69,11 @@ import com.example.util.MisReportExporter
 
 private enum class LeadFilterTab(val label: String) {
     ALL("All"),
-    PENDING("Open lead"),
-    NEW("New lead"),
-    DOCUMENTS("Document pending"),
+    DRAFTS("Drafts"),
+    OPEN("Open"),
+    PENDING("Pending"),
     APPROVED("Approved"),
-    REJECTED("Rejected"),
-    INTERESTED("Interested")
+    REJECTED("Rejected")
 }
 
 @Composable
@@ -110,12 +109,11 @@ fun LeadsScreen(
             val st = LeadStatus.fromCode(lead.status)
             val tabMatches = when (selectedTab) {
                 LeadFilterTab.ALL -> true
-                LeadFilterTab.PENDING -> false
-                LeadFilterTab.NEW -> st == LeadStatus.NEW
-                LeadFilterTab.DOCUMENTS -> st == LeadStatus.DOCUMENTS
+                LeadFilterTab.DRAFTS -> false
+                LeadFilterTab.OPEN -> st == LeadStatus.OPEN
+                LeadFilterTab.PENDING -> st == LeadStatus.PENDING
                 LeadFilterTab.APPROVED -> st == LeadStatus.APPROVED
                 LeadFilterTab.REJECTED -> st == LeadStatus.REJECTED
-                LeadFilterTab.INTERESTED -> st == LeadStatus.INTERESTED
             }
             val productMatches = selectedProductFilter == "All" ||
                 lead.product.contains(selectedProductFilter, ignoreCase = true)
@@ -301,7 +299,7 @@ fun LeadsScreen(
                     val selected = tab == selectedTab
                     val title = when (tab) {
                         LeadFilterTab.ALL -> "All ${allLeads.size}"
-                        LeadFilterTab.PENDING -> if (pendingForms.isNotEmpty()) "Open lead ${pendingForms.size}" else "Open lead"
+                        LeadFilterTab.DRAFTS -> if (pendingForms.isNotEmpty()) "Drafts ${pendingForms.size}" else "Drafts"
                         else -> tab.label
                     }
                     Surface(
@@ -324,7 +322,7 @@ fun LeadsScreen(
             }
         }
 
-        if (selectedTab == LeadFilterTab.PENDING) {
+        if (selectedTab == LeadFilterTab.DRAFTS) {
             if (filteredPendingForms.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -450,7 +448,7 @@ fun LeadsScreen(
     }
 
     if (showExportDialog) {
-        val exportList = if (selectedTab == LeadFilterTab.PENDING) allLeads else filteredLeads
+        val exportList = if (selectedTab == LeadFilterTab.DRAFTS) allLeads else filteredLeads
         MisExportDialog(
             onDismiss = { showExportDialog = false },
             onExportCsv = {
@@ -482,12 +480,12 @@ private fun LeadListCard(
 ) {
     val semantic = LocalFlmsColors.current
     val status = LeadStatus.fromCode(lead.status)
-    val rightNote = when (status) {
-        LeadStatus.APPROVED -> "Approved"
-        LeadStatus.DISBURSED -> "Disbursed"
-        LeadStatus.REJECTED -> "Rejected"
-        LeadStatus.UNDERWRITING -> "Under review"
-        else -> if (lead.nextFollowUpLabel.isNotBlank()) "Follow-up: ${lead.nextFollowUpLabel}" else "Follow-up: Pending"
+    val rightNote = when {
+        lead.isDisbursed -> "Disbursed"
+        status == LeadStatus.APPROVED -> "Approved"
+        status == LeadStatus.REJECTED -> "Rejected"
+        status == LeadStatus.PENDING -> if (lead.nextFollowUpLabel.isNotBlank()) "Pending · ${lead.nextFollowUpLabel}" else "Under review"
+        else -> if (lead.nextFollowUpLabel.isNotBlank()) "Follow-up: ${lead.nextFollowUpLabel}" else "Follow-up: Open"
     }
 
     FlmsCard(

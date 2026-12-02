@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,10 +40,14 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -52,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,9 +68,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.auth.AuthHelper
+import com.example.auth.BiometricReadiness
 import com.example.data.model.BranchConfig
 import com.example.data.model.EmployeeProfile
 import com.example.data.model.FieldTask
@@ -80,6 +90,7 @@ import com.example.ui.components.FlmsOutlinedButton
 import com.example.ui.components.FlmsProfileAvatar
 import com.example.ui.theme.LocalFlmsColors
 import com.example.util.MediaFileHelper
+import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
@@ -104,10 +115,18 @@ fun ProfileScreen(
         onSuccess: () -> Unit
     ) -> Unit,
     onUpdateProfilePhoto: (photoBase64: String, photoLocalPath: String) -> Unit,
+    onChangePassword: suspend (currentPassword: String, newPassword: String, confirmPassword: String) -> Result<Unit> = { _, _, _ ->
+        Result.failure(UnsupportedOperationException("Password update unavailable"))
+    },
+    onEnrollBiometricLogin: (currentPassword: String, onDone: (Result<Unit>) -> Unit) -> Unit = { _, cb ->
+        cb(Result.failure(UnsupportedOperationException("Biometric enrollment unavailable")))
+    },
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val semantic = LocalFlmsColors.current
+    val biometricReadiness = remember(context) { AuthHelper.inspectBiometricReadiness(context) }
     val profile = (profileState as? UiState.Success)?.data
     val leads = (leadsState as? UiState.Success)?.data.orEmpty()
     val tasks = (tasksState as? UiState.Success)?.data.orEmpty()
@@ -117,11 +136,11 @@ fun ProfileScreen(
 
     val followUpsCount = tasks.count { !it.completed } + leads.count { it.nextFollowUpLabel.isNotBlank() }
     val approvedCount = leads.count {
-        val st = LeadStatus.fromCode(it.status)
-        st == LeadStatus.APPROVED || st == LeadStatus.DISBURSED
+        LeadStatus.fromCode(it.status) == LeadStatus.APPROVED || it.isDisbursed
     }
 
     var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var showEnrollBiometricDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showPhotoSourceDialog by remember { mutableStateOf(false) }
     var photoErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -390,12 +409,21 @@ fun ProfileScreen(
                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
                 ProfileDetailRow("Employee ID", profile?.employeeId?.ifBlank { "EMP-0142" } ?: "EMP-0142")
                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
+                ProfileDetailRow("FLMS Login ID", profile?.loginId?.ifBlank { "Not linked" } ?: "Not linked")
+                HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
                 ProfileDetailRow(
                     "Mobile",
                     if (profile?.mobile.isNullOrBlank()) "Not linked" else FlmsFormatters.maskMobile(profile.mobile)
                 )
                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
-                ProfileDetailRow("Email", profile?.email?.ifBlank { "name@company.com" } ?: "name@company.com")
+                ProfileDetailRow(
+                    "Email",
+                    profile?.contactEmail?.ifBlank { profile.email }?.ifBlank { "name@company.com" } ?: "name@company.com"
+                )
+                if (!profile?.department.isNullOrBlank()) {
+                    HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
+                    ProfileDetailRow("Department", profile?.department.orEmpty())
+                }
                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
                 ProfileDetailRow("Branch", profile?.branchName?.ifBlank { "Mumbai West" } ?: "Mumbai West")
                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
@@ -411,14 +439,28 @@ fun ProfileScreen(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 cornerRadius = 20.dp
             ) {
+                val biometricSubtitle = when (biometricReadiness) {
+                    BiometricReadiness.StrongHardwareReady -> "Hardware KeyStore biometric unlock ready"
+                    BiometricReadiness.DeviceCredentialReady -> "Device PIN / biometric fallback ready"
+                    is BiometricReadiness.Unavailable -> biometricReadiness.reason
+                }
                 ProfileToggleRow(
                     icon = Icons.Outlined.Shield,
                     iconBg = semantic.infoBg,
                     iconFg = semantic.infoFg,
                     title = "Biometric unlock",
+                    subtitle = biometricSubtitle,
                     checked = biometricEnabled,
                     onCheckedChange = { enabled ->
-                        onUpdatePreferences(enabled, notificationsEnabled, darkThemeEnabled)
+                        if (!enabled) {
+                            onUpdatePreferences(false, notificationsEnabled, darkThemeEnabled)
+                        } else if (biometricReadiness is BiometricReadiness.Unavailable) {
+                            photoErrorMessage = biometricReadiness.reason
+                        } else if (biometricReadiness is BiometricReadiness.StrongHardwareReady) {
+                            showEnrollBiometricDialog = true
+                        } else {
+                            onUpdatePreferences(true, notificationsEnabled, darkThemeEnabled)
+                        }
                     },
                     testTag = "toggle_biometric"
                 )
@@ -483,17 +525,60 @@ fun ProfileScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "Change password",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Change password",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Reauthenticate & rotate your FLMS password",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(semantic.infoBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            tint = semantic.infoFg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Session security timeout",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "5-min auto sign-out active (60s warning prompt)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -595,17 +680,215 @@ fun ProfileScreen(
     }
 
     if (showChangePasswordDialog) {
+        var currentPw by remember { mutableStateOf("") }
+        var newPw by remember { mutableStateOf("") }
+        var confirmPw by remember { mutableStateOf("") }
+        var showPw by remember { mutableStateOf(false) }
+        var isSubmitting by remember { mutableStateOf(false) }
+        var errorMsg by remember { mutableStateOf<String?>(null) }
+        var successMsg by remember { mutableStateOf<String?>(null) }
+
+        val pwVisual = if (showPw) VisualTransformation.None else PasswordVisualTransformation()
+
         AlertDialog(
-            onDismissRequest = { showChangePasswordDialog = false },
-            title = { Text("Change Password") },
+            onDismissRequest = { if (!isSubmitting) showChangePasswordDialog = false },
+            title = {
+                Text("Change Password")
+            },
             text = {
-                Text(
-                    "Your FLMS account authenticates via corporate Google Workspace SSO. Update your password from your Google Account security settings or contact your Branch Admin."
-                )
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FlmsLabeledTextField(
+                        label = "Current password",
+                        value = currentPw,
+                        onValueChange = {
+                            currentPw = it
+                            errorMsg = null
+                            successMsg = null
+                        },
+                        placeholder = "Enter current password",
+                        visualTransformation = pwVisual,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showPw = !showPw }) {
+                                Icon(
+                                    imageVector = if (showPw) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (showPw) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        testTag = "current_password_input"
+                    )
+
+                    FlmsLabeledTextField(
+                        label = "New password",
+                        value = newPw,
+                        onValueChange = {
+                            newPw = it
+                            errorMsg = null
+                            successMsg = null
+                        },
+                        placeholder = "Min 8 chars, upper, lower, digit, symbol",
+                        visualTransformation = pwVisual,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showPw = !showPw }) {
+                                Icon(
+                                    imageVector = if (showPw) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (showPw) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        testTag = "new_password_input"
+                    )
+
+                    FlmsLabeledTextField(
+                        label = "Confirm password",
+                        value = confirmPw,
+                        onValueChange = {
+                            confirmPw = it
+                            errorMsg = null
+                            successMsg = null
+                        },
+                        placeholder = "Re-enter password",
+                        visualTransformation = pwVisual,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        testTag = "confirm_password_input"
+                    )
+
+                    if (errorMsg != null) {
+                        Text(
+                            text = errorMsg.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (successMsg != null) {
+                        Text(
+                            text = successMsg.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.successFg
+                        )
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = { showChangePasswordDialog = false }) {
+                TextButton(
+                    enabled = !isSubmitting,
+                    onClick = {
+                        isSubmitting = true
+                        errorMsg = null
+                        successMsg = null
+                        scope.launch {
+                            val res = onChangePassword(currentPw, newPw, confirmPw)
+                            isSubmitting = false
+                            res.onSuccess {
+                                successMsg = "Password updated cleanly."
+                                currentPw = ""
+                                newPw = ""
+                                confirmPw = ""
+                            }.onFailure { err ->
+                                errorMsg = err.localizedMessage ?: "Password update failed"
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("save_password_button")
+                ) {
+                    Text(
+                        text = if (isSubmitting) "Saving..." else "Update Password",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isSubmitting, onClick = { showChangePasswordDialog = false }) {
                     Text("Close")
+                }
+            }
+        )
+    }
+
+    if (showEnrollBiometricDialog) {
+        var enrollPw by remember { mutableStateOf("") }
+        var showEnrollPw by remember { mutableStateOf(false) }
+        var enrolling by remember { mutableStateOf(false) }
+        var enrollErr by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { if (!enrolling) showEnrollBiometricDialog = false },
+            title = { Text("Enable Hardware Biometric Login") },
+            text = {
+                Column(
+                    modifier = Modifier.imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Enter your FLMS password once to seal it with Android KeyStore AES-GCM encryption requiring your fingerprint or face.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlmsLabeledTextField(
+                        label = "Current FLMS password",
+                        value = enrollPw,
+                        onValueChange = {
+                            enrollPw = it
+                            enrollErr = null
+                        },
+                        placeholder = "Enter password",
+                        visualTransformation = if (showEnrollPw) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showEnrollPw = !showEnrollPw }) {
+                                Icon(
+                                    imageVector = if (showEnrollPw) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (showEnrollPw) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        testTag = "enroll_biometric_password_input"
+                    )
+                    if (enrollErr != null) {
+                        Text(
+                            text = enrollErr.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !enrolling,
+                    onClick = {
+                        enrolling = true
+                        enrollErr = null
+                        onEnrollBiometricLogin(enrollPw) { result ->
+                            enrolling = false
+                            result.onSuccess {
+                                onUpdatePreferences(true, notificationsEnabled, darkThemeEnabled)
+                                showEnrollBiometricDialog = false
+                            }.onFailure { err ->
+                                enrollErr = err.localizedMessage ?: "Biometric enrollment failed"
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_enroll_biometric_button")
+                ) {
+                    Text(if (enrolling) "Verifying..." else "Seal & Enable", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !enrolling,
+                    onClick = {
+                        showEnrollBiometricDialog = false
+                    }
+                ) {
+                    Text("Cancel")
                 }
             }
         )
@@ -692,7 +975,9 @@ private fun EditProfileDialog(
         title = { Text("Update profile") },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -746,17 +1031,27 @@ private fun EditProfileDialog(
                     placeholder = "Relationship Manager",
                     testTag = "edit_profile_designation_input"
                 )
-                FlmsDropdownField(
-                    label = "Branch",
-                    selectedValue = selectedBranchName,
-                    placeholder = "Select branch",
-                    options = branchOptions,
-                    onOptionSelected = { chosenName ->
-                        selectedBranchName = chosenName
-                        selectedBranchId = branches.firstOrNull { it.name == chosenName }?.id ?: selectedBranchId
-                    },
-                    testTag = "edit_profile_branch_dropdown"
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Branch (managed by Admin)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_profile_branch_readonly"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    ) {
+                        Text(
+                            text = selectedBranchName.ifBlank { "Unassigned" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        )
+                    }
+                }
                 FlmsLabeledTextField(
                     label = "Reports to",
                     value = reportsTo,
@@ -886,6 +1181,7 @@ private fun ProfileToggleRow(
     iconBg: Color,
     iconFg: Color,
     title: String,
+    subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String
@@ -893,7 +1189,7 @@ private fun ProfileToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp),
+            .height(if (subtitle != null) 60.dp else 52.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -911,12 +1207,22 @@ private fun ProfileToggleRow(
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,

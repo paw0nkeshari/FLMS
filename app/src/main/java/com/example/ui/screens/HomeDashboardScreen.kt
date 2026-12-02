@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.OfflineLeadEntity
 import com.example.data.local.PendingFormEntity
-import com.example.data.model.AttendanceRecord
 import com.example.data.model.EmployeeProfile
 import com.example.data.model.FlmsFormatters
 import com.example.data.model.Lead
@@ -63,9 +62,7 @@ import com.example.ui.components.FlmsProfileAvatar
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.FlmsApricot
 import com.example.ui.theme.LocalFlmsColors
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Locale
 
 @Composable
 fun HomeDashboardScreen(
@@ -77,7 +74,7 @@ fun HomeDashboardScreen(
     isOnline: Boolean,
     isSyncing: Boolean,
     alertsUnreadCount: Int = 0,
-    todayAttendance: AttendanceRecord? = null,
+    siteVisitsCount: Int = 0,
     onRetrySync: () -> Unit,
     onResumePendingForm: (PendingFormEntity) -> Unit,
     onOpenPipeline: () -> Unit,
@@ -86,7 +83,7 @@ fun HomeDashboardScreen(
     onOpenProfile: () -> Unit = {},
     onOpenAlerts: () -> Unit = {},
     onOpenDisbursements: () -> Unit = {},
-    onOpenAttendance: () -> Unit = {},
+    onOpenSiteVisits: () -> Unit = {},
     onOpenAdminPortal: () -> Unit = {},
     onOpenOutbox: () -> Unit = {}
 ) {
@@ -113,12 +110,12 @@ fun HomeDashboardScreen(
 
     val followUpLeads = leads.filter {
         val status = LeadStatus.fromCode(it.status)
-        status != LeadStatus.DISBURSED && status != LeadStatus.REJECTED && it.nextFollowUpLabel.isNotBlank()
+        !it.isDisbursed && status != LeadStatus.REJECTED && it.nextFollowUpLabel.isNotBlank()
     }
-    val docsPendingCount = leads.count { LeadStatus.fromCode(it.status) == LeadStatus.DOCUMENTS }
+    val pendingLeadsCount = leads.count { LeadStatus.fromCode(it.status) == LeadStatus.PENDING }
     val approvedCount = leads.count {
         val st = LeadStatus.fromCode(it.status)
-        st == LeadStatus.APPROVED || st == LeadStatus.DISBURSED
+        st == LeadStatus.APPROVED || it.isDisbursed
     }
     val totalDisbursedInr = leads.sumOf { it.disbursedAmount ?: 0L }
 
@@ -305,16 +302,7 @@ fun HomeDashboardScreen(
                                 color = semantic.onHeader
                             )
                             Text(
-                                text = when {
-                                    todayAttendance == null -> "Shift check-in pending"
-                                    todayAttendance.status == "CHECKED_OUT" -> "Shift completed"
-                                    else -> {
-                                        val timeStr = todayAttendance.checkInAt?.toDate()?.let {
-                                            SimpleDateFormat("hh:mm a", Locale.US).format(it)
-                                        }.orEmpty()
-                                        if (timeStr.isNotBlank()) "Shift active · $timeStr" else "Shift active"
-                                    }
-                                },
+                                text = "$siteVisitsCount site visit${if (siteVisitsCount == 1) "" else "s"} logged",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = FlmsApricot,
                                 fontWeight = FontWeight.SemiBold
@@ -375,8 +363,8 @@ fun HomeDashboardScreen(
                         badgeText = null,
                         badgeBg = Color.Transparent,
                         badgeFg = Color.Transparent,
-                        value = docsPendingCount.toString(),
-                        label = "Documents pending",
+                        value = pendingLeadsCount.toString(),
+                        label = "Pending leads",
                         modifier = Modifier.weight(1f),
                         testTag = "kpi_docs_pending"
                     )
@@ -658,8 +646,8 @@ fun HomeDashboardScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onOpenAttendance)
-                            .testTag("open_attendance_button"),
+                            .clickable(onClick = onOpenSiteVisits)
+                            .testTag("open_site_visits_button"),
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = androidx.compose.foundation.BorderStroke(1.dp, semantic.cardBorder)
@@ -676,7 +664,7 @@ fun HomeDashboardScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Attendance",
+                                text = "Site visits",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,

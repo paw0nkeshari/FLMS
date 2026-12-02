@@ -1,20 +1,26 @@
 package com.example
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.credentials.CredentialManager
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.auth.AuthHelper
+import com.example.auth.SessionTimeoutManager
+import com.example.auth.SharedPrefsSessionActivityStore
 import com.example.data.local.FlmsDatabase
 import com.example.data.network.ConnectivityObserver
 import com.example.data.preferences.UserPreferencesRepository
@@ -31,12 +37,24 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+    private lateinit var sessionTimeoutManager: SessionTimeoutManager
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::sessionTimeoutManager.isInitialized) {
+            sessionTimeoutManager.onUserInteraction()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         val appContext = applicationContext
+        sessionTimeoutManager = SessionTimeoutManager(
+            activityStore = SharedPrefsSessionActivityStore(appContext)
+        )
         FlmsNotificationHelper.ensureChannels(appContext)
         val preferences = UserPreferencesRepository(appContext)
         val offlineDatabase = FlmsDatabase.getInstance(appContext)
@@ -49,23 +67,56 @@ class MainActivity : ComponentActivity() {
         )
         val fieldOpsRepository = FlmsFieldOpsRepository(appContext)
         val adminRepository = FlmsAdminRepository(appContext)
-        val credentialManager = CredentialManager.create(this)
 
         setContent {
             val darkThemeEnabled by preferences.darkTheme.collectAsStateWithLifecycle(initialValue = false)
             val biometricEnabled by preferences.biometricUnlock.collectAsStateWithLifecycle(initialValue = false)
+            val hasBiometricEnvelope by preferences.hasBiometricEnvelope.collectAsStateWithLifecycle(initialValue = false)
             val notificationsEnabled by preferences.notificationsEnabled.collectAsStateWithLifecycle(initialValue = true)
             val savedWorkEmail by preferences.lastWorkEmail.collectAsStateWithLifecycle(initialValue = "")
+            val savedLoginId by preferences.lastLoginId.collectAsStateWithLifecycle(initialValue = "")
+            var timedOutByInactivity by rememberSaveable { mutableStateOf(false) }
 
             val currentUser = rememberCurrentFirebaseUser()
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            LaunchedEffect(currentUser?.uid) {
+                if (currentUser != null) {
+                    sessionTimeoutManager.start(lifecycleScope) {
+                        timedOutByInactivity = true
+                        AuthHelper.signOut(scope = lifecycleScope)
+                    }
+                } else {
+                    sessionTimeoutManager.stop(clearPersisted = false)
+                }
+            }
+
+            DisposableEffect(lifecycleOwner, currentUser?.uid) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME && currentUser != null) {
+                        sessionTimeoutManager.evaluateNow()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                }
+            }
 
             FlmsTheme(darkTheme = darkThemeEnabled) {
                 if (currentUser == null) {
                     LoginScreen(
                         biometricPreferenceEnabled = biometricEnabled,
+                        hasBiometricEnvelope = hasBiometricEnvelope,
+                        timedOutByInactivity = timedOutByInactivity,
                         savedWorkEmail = savedWorkEmail,
-                        onAuthSuccess = { emailHint ->
-                            val resolved = emailHint.ifBlank { Firebase.auth.currentUser?.email.orEmpty() }
+                        savedLoginId = savedLoginId,
+                        preferences = preferences,
+                        onAuthSuccess = { identifierHint ->
+                            timedOutByInactivity = false
+                            sessionTimeoutManager.markFreshLogin()
+                            val resolved = identifierHint.takeIf { it.contains("@") }
+                                ?: Firebase.auth.currentUser?.email.orEmpty()
                             if (resolved.isNotBlank()) {
                                 lifecycleScope.launch {
                                     preferences.setLastWorkEmail(resolved)
@@ -84,14 +135,14 @@ class MainActivity : ComponentActivity() {
                             adminRepository = adminRepository,
                             preferences = preferences,
                             connectivityObserver = connectivityObserver,
+                            sessionTimeoutManager = sessionTimeoutManager,
                             biometricEnabled = biometricEnabled,
                             notificationsEnabled = notificationsEnabled,
                             darkThemeEnabled = darkThemeEnabled,
                             onSignOut = {
-                                AuthHelper.signOut(
-                                    credentialManager = credentialManager,
-                                    scope = lifecycleScope
-                                )
+                                timedOutByInactivity = false
+                                sessionTimeoutManager.stop(clearPersisted = true)
+                                AuthHelper.signOut(scope = lifecycleScope)
                             }
                         )
                     }

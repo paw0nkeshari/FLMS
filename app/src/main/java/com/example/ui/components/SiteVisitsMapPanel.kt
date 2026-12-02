@@ -82,11 +82,9 @@ fun hasValidVisitCoordinates(visit: SiteVisitLog): Boolean {
 
 fun markerHueForLeadStatus(status: LeadStatus): Float {
     return when (status) {
-        LeadStatus.NEW -> 270f
-        LeadStatus.CONTACTED, LeadStatus.INTERESTED -> 210f
-        LeadStatus.DOCUMENTS -> 30f
-        LeadStatus.UNDERWRITING -> 45f
-        LeadStatus.APPROVED, LeadStatus.DISBURSED -> 120f
+        LeadStatus.OPEN -> 210f
+        LeadStatus.PENDING -> 35f
+        LeadStatus.APPROVED -> 120f
         LeadStatus.REJECTED -> 0f
     }
 }
@@ -183,12 +181,10 @@ fun SiteVisitsMapPanel(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            LegendChip("New", MaterialTheme.colorScheme.primary)
-            LegendChip("Contacted / Int", semantic.skyFg)
-            LegendChip("Docs Pending", MaterialTheme.colorScheme.secondary)
-            LegendChip("Underwriting", MaterialTheme.colorScheme.tertiary)
-            LegendChip("Approved / Disb", semantic.successFg)
-            LegendChip("Rejected", semantic.dangerFg)
+            LegendChip("Open lead", MaterialTheme.colorScheme.primary)
+            LegendChip("Pending lead", semantic.warningFg)
+            LegendChip("Approved lead", semantic.successFg)
+            LegendChip("Rejected lead", semantic.dangerFg)
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -454,11 +450,9 @@ private fun LegendChip(label: String, dotColor: Color) {
 private fun statusChipColor(status: LeadStatus): Color {
     val semantic = LocalFlmsColors.current
     return when (status) {
-        LeadStatus.NEW -> MaterialTheme.colorScheme.primary
-        LeadStatus.CONTACTED, LeadStatus.INTERESTED -> semantic.skyFg
-        LeadStatus.DOCUMENTS -> MaterialTheme.colorScheme.secondary
-        LeadStatus.UNDERWRITING -> MaterialTheme.colorScheme.tertiary
-        LeadStatus.APPROVED, LeadStatus.DISBURSED -> semantic.successFg
+        LeadStatus.OPEN -> MaterialTheme.colorScheme.primary
+        LeadStatus.PENDING -> semantic.warningFg
+        LeadStatus.APPROVED -> semantic.successFg
         LeadStatus.REJECTED -> semantic.dangerFg
     }
 }

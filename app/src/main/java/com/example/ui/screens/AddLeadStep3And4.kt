@@ -71,6 +71,7 @@ import androidx.core.content.ContextCompat
 import coil.compose.rememberAsyncImagePainter
 import com.example.data.model.DocType
 import com.example.data.model.LoanCatalogItem
+import com.example.data.model.UiFieldRule
 import com.example.data.repository.PendingDocumentDraft
 import com.example.ui.components.FlmsCard
 import com.example.ui.components.FlmsDropdownField
@@ -85,22 +86,25 @@ import java.io.File
 fun AddLeadStep3Content(
     state: AddLeadFormState,
     loanCatalog: List<LoanCatalogItem>,
+    resolvedUiFields: Map<String, UiFieldRule> = emptyMap(),
     viewModel: AddLeadViewModel
 ) {
     val semantic = LocalFlmsColors.current
+    val loanAmountRule = resolvedUiFields["lead.loanAmount"] ?: UiFieldRule(visible = true, required = true, editable = true)
+    val activeCatalog = remember(loanCatalog) { loanCatalog.filter { it.active && !it.archived } }
 
-    val productTypes = remember(loanCatalog) {
-        loanCatalog.map { it.productType }.distinct().sorted()
+    val productTypes = remember(activeCatalog) {
+        activeCatalog.map { it.productType }.distinct().sorted()
     }
-    val productCategories = remember(loanCatalog, state.productType) {
-        loanCatalog
+    val productCategories = remember(activeCatalog, state.productType) {
+        activeCatalog
             .filter { state.productType.isBlank() || it.productType == state.productType }
             .map { it.productCategory }
             .distinct()
             .sorted()
     }
-    val products = remember(loanCatalog, state.productType, state.productCategory) {
-        loanCatalog
+    val products = remember(activeCatalog, state.productType, state.productCategory) {
+        activeCatalog
             .filter {
                 (state.productType.isBlank() || it.productType == state.productType) &&
                     (state.productCategory.isBlank() || it.productCategory == state.productCategory)
@@ -108,15 +112,15 @@ fun AddLeadStep3Content(
             .map { it.product to it.productCode }
             .distinctBy { it.first }
     }
-    val purposes = remember(loanCatalog, state.product) {
-        loanCatalog
+    val purposes = remember(activeCatalog, state.product) {
+        activeCatalog
             .filter { state.product.isBlank() || it.product == state.product }
             .map { it.purpose }
             .distinct()
             .sorted()
     }
-    val subPurposes = remember(loanCatalog, state.product, state.purpose) {
-        loanCatalog
+    val subPurposes = remember(activeCatalog, state.product, state.purpose) {
+        activeCatalog
             .filter {
                 (state.product.isBlank() || it.product == state.product) &&
                     (state.purpose.isBlank() || it.purpose == state.purpose)
@@ -200,29 +204,34 @@ fun AddLeadStep3Content(
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        if (loanAmountRule.visible) {
+            Spacer(modifier = Modifier.height(14.dp))
 
-        FlmsLabeledTextField(
-            label = "Loan amount (₹)",
-            value = state.loanAmountInput,
-            onValueChange = viewModel::updateLoanAmount,
-            placeholder = "10,00,000",
-            testTag = "add_lead_loan_amount",
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Number,
-                imeAction = ImeAction.Done
+            FlmsLabeledTextField(
+                label = if (loanAmountRule.required) "Loan amount (₹) *" else "Loan amount (₹)",
+                value = state.loanAmountInput,
+                onValueChange = viewModel::updateLoanAmount,
+                placeholder = "10,00,000",
+                enabled = loanAmountRule.editable,
+                testTag = "add_lead_loan_amount",
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done
+                )
             )
-        )
+        }
     }
 }
 
 @Composable
 fun AddLeadStep4Content(
     state: AddLeadFormState,
+    resolvedUiFields: Map<String, UiFieldRule> = emptyMap(),
     viewModel: AddLeadViewModel
 ) {
     val context = LocalContext.current
     val semantic = LocalFlmsColors.current
+    val panRule = resolvedUiFields["lead.panNumber"] ?: UiFieldRule(visible = true, required = false, editable = true)
 
     var activeCameraDocType by remember { mutableStateOf<DocType?>(null) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
@@ -338,14 +347,17 @@ fun AddLeadStep4Content(
             )
             Spacer(modifier = Modifier.height(14.dp))
 
-            FlmsLabeledTextField(
-                label = "PAN number (optional, masked on details)",
-                value = state.panNumber,
-                onValueChange = viewModel::updatePanNumber,
-                placeholder = "ABCDE1234F",
-                testTag = "add_lead_pan_number"
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+            if (panRule.visible) {
+                FlmsLabeledTextField(
+                    label = if (panRule.required) "PAN number * (masked on details)" else "PAN number (optional, masked on details)",
+                    value = state.panNumber,
+                    onValueChange = viewModel::updatePanNumber,
+                    placeholder = "ABCDE1234F",
+                    enabled = panRule.editable,
+                    testTag = "add_lead_pan_number"
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
 
             KycUploadRow(
                 icon = Icons.Outlined.CreditCard,

@@ -3,17 +3,31 @@ package com.example.data.repository
 import android.content.Context
 import android.util.Log
 import com.example.R
+import com.example.data.firebase.FlmsAuditLogger
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
-import com.example.data.model.AttendanceRecord
+import com.example.data.model.AdminAuditLogEntry
+import com.example.data.model.AuditLogEntry
+import com.example.data.model.AuthEventEntry
 import com.example.data.model.DocType
 import com.example.data.model.DocVerificationStatus
 import com.example.data.model.EmployeeProfile
+import com.example.data.model.FieldTask
 import com.example.data.model.Lead
 import com.example.data.model.LeadDocumentMeta
 import com.example.data.model.LeadHistoryEntry
+import com.example.data.model.LeadMigrationPreview
 import com.example.data.model.LeadStatus
+import com.example.data.model.MasterOption
+import com.example.data.model.MediaRetentionPolicyHelper
+import com.example.data.model.PasswordResetRequest
+import com.example.data.model.PermissionActionEntry
 import com.example.data.model.SiteVisitLog
+import com.example.data.model.TaskPriority
+import com.example.data.model.TaskProgressStatus
+import com.example.data.model.TaskType
+import com.example.data.model.UiFieldRule
+import com.example.data.model.buildLeadMigrationPreview
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -23,6 +37,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -38,7 +53,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 
-data class AttendanceDateRange(
+data class AnalyticsDateRange(
     val startDateKey: String,
     val endDateKey: String,
     val presetDays: Int? = null
@@ -70,7 +85,7 @@ data class AttendanceDateRange(
             days: Int,
             nowMillis: Long = System.currentTimeMillis(),
             timeZone: TimeZone = TimeZone.getDefault()
-        ): AttendanceDateRange {
+        ): AnalyticsDateRange {
             val safeDays = days.coerceAtLeast(1)
             val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
                 this.timeZone = timeZone
@@ -80,21 +95,21 @@ data class AttendanceDateRange(
                 timeInMillis = nowMillis
                 add(Calendar.DAY_OF_YEAR, -(safeDays - 1))
             }
-            return AttendanceDateRange(
+            return AnalyticsDateRange(
                 startDateKey = sdf.format(startCal.time),
                 endDateKey = sdf.format(endCal.time),
                 presetDays = safeDays
             )
         }
 
-        fun fromPickerUtcMillis(startUtcMillis: Long, endUtcMillis: Long): AttendanceDateRange {
+        fun fromPickerUtcMillis(startUtcMillis: Long, endUtcMillis: Long): AnalyticsDateRange {
             val utc = TimeZone.getTimeZone("UTC")
             val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
                 this.timeZone = utc
             }
             val minMillis = minOf(startUtcMillis, endUtcMillis)
             val maxMillis = maxOf(startUtcMillis, endUtcMillis)
-            return AttendanceDateRange(
+            return AnalyticsDateRange(
                 startDateKey = sdf.format(Date(minMillis)),
                 endDateKey = sdf.format(Date(maxMillis)),
                 presetDays = null
@@ -126,7 +141,7 @@ fun computeKpiGrowthPercent(current: Long, previous: Long): Double {
 
 fun computeDashboardKpiComparison(
     leads: List<Lead>,
-    range: AttendanceDateRange,
+    range: AnalyticsDateRange,
     timeZone: TimeZone = TimeZone.getDefault()
 ): DashboardKpiComparison {
     val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
@@ -275,37 +290,8 @@ class FlmsAdminRepository(
         )
     }
 
-    fun observeAllAttendance(
-        range: AttendanceDateRange = AttendanceDateRange.lastDays(30),
-        branchIdFilter: String? = null
-    ): Flow<List<AttendanceRecord>> = flow {
-        requireUserId()
-        val baseQuery = if (!branchIdFilter.isNullOrBlank()) {
-            db.collection("attendance").whereEqualTo("branchId", branchIdFilter)
-        } else {
-            db.collection("attendance")
-        }
-        emitAll(
-            baseQuery
-                .whereGreaterThanOrEqualTo("dateKey", range.startDateKey)
-                .whereLessThanOrEqualTo("dateKey", range.endDateKey)
-                .orderBy("dateKey", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(
-                        AttendanceRecord::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.dateKey }
-                }
-                .catch { error ->
-                    unwrapAndLog(error, OperationType.LIST, "attendance/admin")
-                    throw error
-                }
-        )
-    }
-
     fun observeAllSiteVisits(
-        range: AttendanceDateRange = AttendanceDateRange.lastDays(30),
+        range: AnalyticsDateRange = AnalyticsDateRange.lastDays(30),
         branchNameFilter: String? = null
     ): Flow<List<SiteVisitLog>> = flow {
         requireUserId()
@@ -330,6 +316,106 @@ class FlmsAdminRepository(
                 .catch { error ->
                     unwrapAndLog(error, OperationType.LIST, "site_visits/admin")
                     throw error
+                }
+        )
+    }
+
+    fun observeAllTeamTasks(branchIdFilter: String? = null): Flow<List<FieldTask>> = flow {
+        requireUserId()
+        val ref = if (!branchIdFilter.isNullOrBlank()) {
+            db.collection("tasks").whereEqualTo("branchId", branchIdFilter)
+        } else {
+            db.collection("tasks")
+        }
+        emitAll(
+            ref.snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        FieldTask::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.dueAt ?: Timestamp(Long.MAX_VALUE / 1000, 0) }
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, "tasks/admin")
+                    throw error
+                }
+        )
+    }
+
+    fun observePasswordResetRequests(): Flow<List<PasswordResetRequest>> = flow {
+        requireUserId()
+        emitAll(
+            db.collection("password_reset_requests")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        PasswordResetRequest::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, "password_reset_requests")
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeAuditLogs(limitCount: Long = 100L): Flow<List<AdminAuditLogEntry>> = flow {
+        requireUserId()
+        emitAll(
+            db.collection("admin_audit_logs")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        AdminAuditLogEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, "admin_audit_logs")
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeEnterpriseAuditLogs(limitCount: Long = 100L): Flow<List<AuditLogEntry>> = flow {
+        requireUserId()
+        emitAll(
+            db.collection(FlmsAuditLogger.COLLECTION_AUDIT_LOG)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        AuditLogEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, FlmsAuditLogger.COLLECTION_AUDIT_LOG)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeAuthEvents(limitCount: Long = 100L): Flow<List<AuthEventEntry>> = flow {
+        requireUserId()
+        emitAll(
+            db.collection("auth_events")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(limitCount)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        AuthEventEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, "auth_events")
+                    emit(emptyList())
                 }
         )
     }
@@ -413,7 +499,7 @@ class FlmsAdminRepository(
                 mapOf(
                     "ownerId" to lead.ownerId,
                     "type" to "KYC_REVIEW",
-                    "status" to lead.status,
+                    "status" to lead.standardizedStatus.code,
                     "remark" to historyRemark,
                     "actorName" to reviewerName.ifBlank { "Branch Manager" }.take(100),
                     "actorId" to uid,
@@ -436,6 +522,17 @@ class FlmsAdminRepository(
                     )
                 ).await()
             }
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "KYC ${docLabel} for ${lead.leadNumber} marked ${status.label}${if (cleanReason.isNotBlank()) " — $cleanReason" else ""}",
+                actorName = reviewerName.ifBlank { "Branch Manager" },
+                portal = "ANDROID",
+                category = "KYC",
+                action = "KYC_${status.code}",
+                targetType = "LEAD_DOCUMENT",
+                targetId = "${lead.id}/${doc.id}"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -451,6 +548,7 @@ class FlmsAdminRepository(
         newStatus: LeadStatus,
         newOwner: EmployeeProfile?,
         sanctionedAmount: Long?,
+        markDisbursed: Boolean = false,
         remark: String
     ): Result<Unit> {
         val path = "leads/${lead.id}"
@@ -464,13 +562,28 @@ class FlmsAdminRepository(
                 else "Manager updated status to ${newStatus.label}"
             }.take(400)
 
-            val updates = mutableMapOf<String, Any>(
+            val retentionDays = runCatching {
+                db.collection("system_settings").document("media_retention").get().await()
+                    .getLong("retentionDays")?.toInt()
+            }.getOrNull() ?: MediaRetentionPolicyHelper.DEFAULT_RETENTION_DAYS
+
+            val transition = MediaRetentionPolicyHelper.computeLeadStatusRetentionUpdates(
+                previousLead = lead,
+                nextStatus = newStatus,
+                reason = cleanRemark,
+                actorUid = uid,
+                actorName = actorName,
+                retentionDays = retentionDays
+            )
+
+            val updates = mutableMapOf<String, Any?>(
                 "status" to newStatus.code,
                 "lastRemark" to cleanRemark,
                 "ownerId" to targetOwnerId,
                 "ownerName" to targetOwnerName.take(100),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            updates.putAll(transition.fields)
             if (newOwner != null && newOwner.branchId.isNotBlank()) {
                 updates["branchId"] = newOwner.branchId
                 updates["branchName"] = newOwner.branchName
@@ -478,7 +591,7 @@ class FlmsAdminRepository(
             if (sanctionedAmount != null && sanctionedAmount >= 0L) {
                 updates["sanctionedAmount"] = sanctionedAmount.coerceIn(0L, 500_000_000L)
             }
-            if (newStatus == LeadStatus.DISBURSED && lead.disbursedAt == null) {
+            if (markDisbursed && newStatus == LeadStatus.APPROVED && lead.disbursedAt == null) {
                 updates["disbursedAt"] = FieldValue.serverTimestamp()
                 if ((lead.disbursedAmount ?: 0L) == 0L) {
                     updates["disbursedAmount"] = sanctionedAmount ?: lead.loanAmount
@@ -487,17 +600,38 @@ class FlmsAdminRepository(
 
             db.collection("leads").document(lead.id).update(updates).await()
 
+            val opSuffix = if (transition.transitionType == "REJECTED" && !transition.operationId.isNullOrBlank()) {
+                " [Retention op: ${transition.operationId}]"
+            } else {
+                ""
+            }
             db.collection("leads").document(lead.id).collection("history").document().set(
                 mapOf(
                     "ownerId" to targetOwnerId,
                     "type" to (if (reassigned) "REASSIGNED" else "STATUS_CHANGE"),
                     "status" to newStatus.code,
-                    "remark" to cleanRemark,
+                    "remark" to (cleanRemark + opSuffix).take(400),
                     "actorName" to actorName.ifBlank { "Branch Manager" }.take(100),
                     "actorId" to uid,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+
+            if (transition.transitionType == "REOPENED_FROM_REJECTED") {
+                runCatching {
+                    db.collection("leads").document(lead.id).collection("history").document().set(
+                        mapOf(
+                            "ownerId" to targetOwnerId,
+                            "type" to "MEDIA_RETENTION_CANCELLED",
+                            "status" to newStatus.code,
+                            "remark" to "Pending media deletion cancelled (${transition.cancelledOperationId ?: "no prior opId"}) due to lead reopening.".take(400),
+                            "actorName" to actorName.ifBlank { "Branch Manager" }.take(100),
+                            "actorId" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
 
             db.collection("alerts").document().set(
                 mapOf(
@@ -513,6 +647,22 @@ class FlmsAdminRepository(
                 )
             ).await()
 
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "${if (reassigned) "Reassigned ${lead.leadNumber} to $targetOwnerName · " else "Updated ${lead.leadNumber} to ${newStatus.label} · "}$cleanRemark",
+                actorName = actorName.ifBlank { "Branch Manager" },
+                portal = "ANDROID",
+                category = "LEAD",
+                action = when {
+                    transition.transitionType == "REOPENED_FROM_REJECTED" -> "LEAD_REOPENED_RETENTION_CANCELLED"
+                    reassigned -> "LEAD_REASSIGNED"
+                    else -> "LEAD_STATUS_UPDATED"
+                },
+                targetType = "LEAD",
+                targetId = lead.id
+            )
+
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -520,6 +670,556 @@ class FlmsAdminRepository(
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun createOrAssignTeamTask(
+        assignee: EmployeeProfile,
+        assignerName: String,
+        title: String,
+        description: String,
+        taskType: TaskType,
+        priority: TaskPriority,
+        dueTimestamp: Timestamp,
+        dueLabel: String,
+        lead: Lead? = null
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(160)
+            require(cleanTitle.length >= 2) { "Task title must be at least 2 characters" }
+            val taskRef = db.collection("tasks").document()
+            val payload = mutableMapOf<String, Any>(
+                "ownerId" to assignee.userId,
+                "ownerName" to assignee.name.ifBlank { "Field Officer" }.take(100),
+                "branchId" to assignee.branchId,
+                "branchName" to assignee.branchName,
+                "assignedByUid" to uid,
+                "assignedByName" to assignerName.ifBlank { "Manager" }.take(100),
+                "title" to cleanTitle,
+                "description" to description.trim().take(400),
+                "taskType" to taskType.code,
+                "priority" to priority.code,
+                "status" to TaskProgressStatus.OPEN.code,
+                "dueAt" to dueTimestamp,
+                "dueLabel" to dueLabel.take(80),
+                "completed" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (lead != null) {
+                payload["leadId"] = lead.id
+                payload["leadNumber"] = lead.leadNumber
+                payload["customerName"] = lead.customerName
+            }
+            taskRef.set(payload).await()
+            runCatching {
+                taskRef.collection("history").document().set(
+                    mapOf(
+                        "actorId" to uid,
+                        "actorName" to assignerName.ifBlank { "Manager" }.take(100),
+                        "action" to "ASSIGNED",
+                        "note" to "Assigned to ${assignee.name} (${priority.label})".take(240),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            if (assignee.userId != uid) {
+                runCatching {
+                    db.collection("alerts").document().set(
+                        mapOf(
+                            "recipientId" to assignee.userId,
+                            "leadId" to (lead?.id ?: ""),
+                            "leadNumber" to (lead?.leadNumber ?: ""),
+                            "title" to "New Task: $cleanTitle".take(140),
+                            "message" to "Due $dueLabel · Priority ${priority.label}".take(400),
+                            "alertType" to "TASK_ASSIGNED",
+                            "read" to false,
+                            "actorName" to assignerName.ifBlank { "Manager" }.take(100),
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "Assigned task \"$cleanTitle\" to ${assignee.name} (${priority.label})",
+                actorName = assignerName.ifBlank { "Manager" },
+                portal = "ANDROID",
+                category = "TASK",
+                action = "TASK_CREATED",
+                targetType = "TASK",
+                targetId = taskRef.id
+            )
+            Result.success(taskRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "tasks")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTeamTask(
+        task: FieldTask,
+        actorName: String,
+        newStatus: TaskProgressStatus,
+        newPriority: TaskPriority,
+        newAssignee: EmployeeProfile?
+    ): Result<Unit> {
+        val path = "tasks/${task.id}"
+        return try {
+            val uid = requireUserId()
+            val targetUid = newAssignee?.userId?.takeIf { it.isNotBlank() } ?: task.ownerId
+            val targetName = newAssignee?.name?.takeIf { it.isNotBlank() } ?: task.ownerName
+            val completed = newStatus == TaskProgressStatus.COMPLETED
+            val updates = mutableMapOf<String, Any>(
+                "ownerId" to targetUid,
+                "ownerName" to targetName,
+                "status" to newStatus.code,
+                "priority" to newPriority.code,
+                "completed" to completed,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (newAssignee != null && newAssignee.branchId.isNotBlank()) {
+                updates["branchId"] = newAssignee.branchId
+                updates["branchName"] = newAssignee.branchName
+            }
+            if (completed) {
+                updates["completedAt"] = FieldValue.serverTimestamp()
+            } else {
+                updates["completedAt"] = FieldValue.delete()
+            }
+            db.collection("tasks").document(task.id).update(updates).await()
+            runCatching {
+                db.collection("tasks").document(task.id).collection("history").document().set(
+                    mapOf(
+                        "actorId" to uid,
+                        "actorName" to actorName.ifBlank { "Manager" }.take(100),
+                        "action" to "UPDATED",
+                        "note" to "Status ${newStatus.label} · Priority ${newPriority.label} · Assignee $targetName".take(240),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "Updated task \"${task.title}\" (${newStatus.label} · ${newPriority.label} · $targetName)",
+                actorName = actorName.ifBlank { "Manager" },
+                portal = "ANDROID",
+                category = "TASK",
+                action = "TASK_UPDATED",
+                targetType = "TASK",
+                targetId = task.id
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resolvePasswordResetRequest(
+        req: PasswordResetRequest,
+        actorName: String,
+        newStatus: String,
+        resolutionNote: String
+    ): Result<Unit> {
+        val path = "password_reset_requests/${req.id}"
+        return try {
+            val uid = requireUserId()
+            val safeStatus = newStatus.uppercase(Locale.US).takeIf { it in setOf("RESOLVED", "REJECTED") } ?: "RESOLVED"
+            db.collection("password_reset_requests").document(req.id).update(
+                mapOf(
+                    "status" to safeStatus,
+                    "resolvedByUid" to uid,
+                    "resolvedByName" to actorName.ifBlank { "Administrator" }.take(100),
+                    "resolutionNote" to resolutionNote.trim().take(240),
+                    "resolvedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog(actorName, "PASSWORD_RESET_REQUEST", req.id, safeStatus, resolutionNote.ifBlank { "Marked $safeStatus for ${req.loginId}" })
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleEmployeeStatus(
+        user: EmployeeProfile,
+        newStatus: String,
+        actorName: String,
+        reason: String
+    ): Result<Unit> {
+        val path = "users/${user.userId}"
+        return try {
+            requireUserId()
+            val cleanStatus = newStatus.uppercase(Locale.US).takeIf { it in setOf("ACTIVE", "INACTIVE", "ARCHIVED") } ?: "INACTIVE"
+            db.collection("users").document(user.userId).update(
+                mapOf(
+                    "status" to cleanStatus,
+                    "archived" to (cleanStatus == "ARCHIVED"),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog(actorName, "EMPLOYEE", user.userId, "STATUS_$cleanStatus", reason.ifBlank { "Status changed to $cleanStatus for ${user.name}" })
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun grantOrRevokeAdminPrivilege(
+        user: EmployeeProfile,
+        makeAdmin: Boolean,
+        actorName: String,
+        reason: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        if (user.userId == uid && !makeAdmin) {
+            return Result.failure(IllegalStateException("You cannot revoke your own Admin privileges."))
+        }
+        return try {
+            val adminRef = db.collection("admins").document(user.userId)
+            val snap = runCatching { adminRef.get().await() }.getOrNull()
+            if (snap != null && snap.exists() && snap.getBoolean("isOwner") == true && !makeAdmin) {
+                return Result.failure(IllegalStateException("Primary Owner Admin account is locked and cannot be revoked."))
+            }
+            if (makeAdmin) {
+                adminRef.set(
+                    mapOf(
+                        "uid" to user.userId,
+                        "role" to "ADMIN",
+                        "isOwner" to false,
+                        "createdBy" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                ).await()
+                db.collection("users").document(user.userId).update(
+                    mapOf("role" to "ADMIN", "designation" to "System Admin", "updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+                writeAuditLog(actorName, "ADMIN_ACCESS", user.userId, "ADMIN_PRIVILEGE_GRANTED", reason.ifBlank { "Granted Admin access to ${user.name}" })
+            } else {
+                if (snap != null && snap.exists()) {
+                    adminRef.delete().await()
+                }
+                db.collection("users").document(user.userId).update(
+                    mapOf("role" to "BM", "designation" to "Branch Manager", "updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+                writeAuditLog(actorName, "ADMIN_ACCESS", user.userId, "ADMIN_PRIVILEGE_REVOKED", reason.ifBlank { "Revoked Admin access for ${user.name}" })
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "admins/${user.userId}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertGeoCountry(countryId: String?, name: String, code: String, active: Boolean = true): Result<Unit> {
+        val docId = countryId?.takeIf { it.isNotBlank() } ?: "country_${code.trim().lowercase(Locale.US)}"
+        return try {
+            requireUserId()
+            val ref = db.collection("geo_countries").document(docId)
+            val fields = mapOf(
+                "name" to name.trim().take(100),
+                "code" to code.trim().uppercase(Locale.US).take(16),
+                "active" to active,
+                "archived" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (ref.get().await().exists()) ref.update(fields).await()
+            else ref.set(fields + ("createdAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "geo_countries/$docId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertGeoState(stateId: String?, countryId: String, name: String, code: String, active: Boolean = true): Result<Unit> {
+        val docId = stateId?.takeIf { it.isNotBlank() } ?: "state_${name.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "_").take(28)}"
+        return try {
+            requireUserId()
+            val ref = db.collection("geo_states").document(docId)
+            val fields = mapOf(
+                "countryId" to countryId.ifBlank { "country_in" },
+                "name" to name.trim().take(100),
+                "code" to code.trim().uppercase(Locale.US).take(20),
+                "active" to active,
+                "archived" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (ref.get().await().exists()) ref.update(fields).await()
+            else ref.set(fields + ("createdAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "geo_states/$docId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertGeoDistrict(districtId: String?, stateId: String, stateName: String, name: String, active: Boolean = true): Result<Unit> {
+        val docId = districtId?.takeIf { it.isNotBlank() } ?: "dist_${stateId}_${name.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "_").take(24)}"
+        return try {
+            requireUserId()
+            val ref = db.collection("geo_districts").document(docId)
+            val fields = mapOf(
+                "stateId" to stateId,
+                "stateName" to stateName.trim().take(100),
+                "name" to name.trim().take(100),
+                "active" to active,
+                "archived" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (ref.get().await().exists()) ref.update(fields).await()
+            else ref.set(fields + ("createdAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "geo_districts/$docId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertMasterOption(
+        optionId: String?,
+        optionType: String,
+        code: String,
+        label: String,
+        sortOrder: Long = 0L,
+        active: Boolean = true
+    ): Result<Unit> {
+        val docId = optionId?.takeIf { it.isNotBlank() }
+            ?: "opt_${optionType.lowercase(Locale.US)}_${UUID.randomUUID().toString().replace("-", "").take(6)}"
+        return try {
+            requireUserId()
+            val ref = db.collection("master_options").document(docId)
+            val fields = mapOf(
+                "optionType" to optionType.trim().uppercase(Locale.US).take(40),
+                "code" to code.trim().uppercase(Locale.US).take(60),
+                "label" to label.trim().take(140),
+                "sortOrder" to sortOrder,
+                "active" to active,
+                "archived" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (ref.get().await().exists()) ref.update(fields).await()
+            else ref.set(fields + ("createdAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "master_options/$docId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertUiFieldConfig(
+        targetType: String,
+        targetId: String,
+        fieldsMap: Map<String, UiFieldRule>
+    ): Result<Unit> {
+        val normType = targetType.trim().uppercase(Locale.US)
+        val normId = if (normType == "ROLE") targetId.trim().uppercase(Locale.US) else targetId.trim()
+        val docId = "${normType}_${normId}"
+        return try {
+            val uid = requireUserId()
+            db.collection("ui_field_configs").document(docId).set(
+                mapOf(
+                    "targetType" to normType,
+                    "targetId" to normId,
+                    "fields" to fieldsMap.mapValues { (_, rule) ->
+                        mapOf("visible" to rule.visible, "required" to rule.required, "editable" to rule.editable)
+                    },
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "Updated UI field configuration $docId (${fieldsMap.size} field rule(s))",
+                portal = "ANDROID",
+                category = "PERMISSION",
+                action = "UI_FIELD_CONFIG_UPDATED",
+                targetType = "UI_FIELD_CONFIG",
+                targetId = docId
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "ui_field_configs/$docId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setFeatureKillSwitch(permKey: String, featureEnabled: Boolean, actorName: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("permission_catalog").document(permKey).set(
+                mapOf(
+                    "permKey" to permKey,
+                    "featureEnabled" to featureEnabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
+            writeAuditLog(
+                actorName,
+                "PERMISSION_KILL_SWITCH",
+                permKey,
+                if (featureEnabled) "ENABLED" else "DISABLED",
+                "Global feature toggle set to $featureEnabled for $permKey"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "permission_catalog/$permKey")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setRolePermission(
+        roleCode: String,
+        permKey: String,
+        allow: Boolean,
+        actorName: String
+    ): Result<Unit> {
+        val cleanRole = roleCode.trim().uppercase(Locale.US)
+        return try {
+            requireUserId()
+            db.collection("role_permissions").document(cleanRole).set(
+                mapOf(
+                    "roleCode" to cleanRole,
+                    "permissions" to mapOf(
+                        permKey to mapOf(
+                            "effect" to (if (allow) "ALLOW" else "DENY"),
+                            "scope" to (if (cleanRole in setOf("COO", "CEO", "ADMIN")) "ALL" else "OWN"),
+                            "actions" to mapOf("view" to allow, "create" to allow, "edit" to allow, "approve" to allow, "export" to allow),
+                            "reason" to "Updated via Android Admin Control"
+                        )
+                    ),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
+            writeAuditLog(actorName, "ROLE_PERMISSION", cleanRole, if (allow) "ALLOW" else "DENY", "$permKey set to ${if (allow) "ALLOW" else "DENY"}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "role_permissions/$cleanRole")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun runSafeLegacyLeadStatusMigration(
+        leads: List<Lead>,
+        actorName: String
+    ): Result<Int> {
+        val preview: LeadMigrationPreview = buildLeadMigrationPreview(leads)
+        if (preview.legacyCount == 0) return Result.success(0)
+        return try {
+            val uid = requireUserId()
+            var count = 0
+            preview.candidates.chunked(200).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { cand ->
+                    val ref = db.collection("leads").document(cand.leadId)
+                    batch.update(
+                        ref,
+                        mapOf(
+                            "status" to cand.targetStatus.code,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    count++
+                }
+                batch.commit().await()
+            }
+            db.collection("admin_audit_logs").document().set(
+                mapOf(
+                    "actorUid" to uid,
+                    "actorName" to actorName.ifBlank { "Administrator" }.take(100),
+                    "targetType" to "LEAD_MIGRATION",
+                    "targetId" to "leads_batch",
+                    "action" to "NORMALIZED_STATUSES",
+                    "reason" to "Migrated $count legacy lead statuses to 4 canonical statuses (OPEN, PENDING, APPROVED, REJECTED)".take(400),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "Migrated $count legacy lead status(es) to canonical 4-status model",
+                actorName = actorName.ifBlank { "Administrator" },
+                portal = "ANDROID",
+                category = "LEAD",
+                action = "NORMALIZED_STATUSES",
+                targetType = "LEAD_MIGRATION",
+                targetId = "leads_batch"
+            )
+            Result.success(count)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "leads/migration")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun writeAuditLog(
+        actorName: String,
+        targetType: String,
+        targetId: String,
+        action: String,
+        reason: String
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        runCatching {
+            db.collection("admin_audit_logs").document().set(
+                mapOf(
+                    "actorUid" to uid,
+                    "actorName" to actorName.ifBlank { "Administrator" }.take(100),
+                    "targetType" to targetType.take(60),
+                    "targetId" to targetId.take(128),
+                    "action" to action.take(80),
+                    "reason" to reason.trim().ifBlank { action }.take(400),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        FlmsAuditLogger.recordAuditLog(
+            db = db,
+            userId = uid,
+            actionDescription = "[$targetType:$targetId] $action — ${reason.trim().ifBlank { action }}",
+            actorName = actorName.ifBlank { "Administrator" },
+            portal = "ANDROID",
+            category = targetType,
+            action = action,
+            targetType = targetType,
+            targetId = targetId
+        )
     }
 
     suspend fun upsertBranch(
@@ -694,7 +1394,7 @@ class FlmsAdminRepository(
     ): Result<Unit> {
         val path = "users/${user.userId}"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             val safeRole = newRole.uppercase().takeIf {
                 it in listOf("RM", "LO", "BM", "CPA", "COO", "CEO", "ADMIN")
             } ?: "RM"
@@ -716,6 +1416,16 @@ class FlmsAdminRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "Updated role/targets for ${user.name} (${user.role} -> $safeRole, target $newMonthlyTarget)",
+                portal = "ANDROID",
+                category = "EMPLOYEE",
+                action = "EMPLOYEE_ROLE_TARGET_UPDATED",
+                targetType = "EMPLOYEE",
+                targetId = user.userId
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

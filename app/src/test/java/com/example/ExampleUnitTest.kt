@@ -1,5 +1,8 @@
 package com.example
 
+import com.example.auth.AuthValidation
+import com.example.auth.SessionTimeoutManager
+import com.example.auth.SessionTimeoutPolicy
 import com.example.data.local.PendingFormEntity
 import com.example.data.model.DocType
 import com.example.data.model.DocVerificationStatus
@@ -8,11 +11,12 @@ import com.example.data.model.EmployeeProfile
 import com.example.data.model.FlmsFormatters
 import com.example.data.model.Lead
 import com.example.data.model.LeadStatus
+import com.example.data.model.MediaRetentionPolicyHelper
 import com.example.data.model.PermissionActionEntry
 import com.example.data.model.PermissionCatalogEntry
 import com.example.data.model.PermissionResolver
 import com.example.data.model.SiteVisitLog
-import com.example.data.repository.AttendanceDateRange
+import com.example.data.repository.AnalyticsDateRange
 import com.example.data.repository.LeadSaveOutcome
 import com.example.data.repository.computeDashboardKpiComparison
 import com.example.data.repository.computeKpiGrowthPercent
@@ -23,7 +27,6 @@ import com.example.data.repository.PendingFormDraft
 import com.example.ui.components.hasValidVisitCoordinates
 import com.example.ui.components.markerHueForLeadStatus
 import com.example.ui.components.resolveSiteVisitLeadStatus
-import com.example.ui.screens.PipelineFilter
 import com.example.ui.viewmodel.AddLeadViewModel
 import com.example.util.CalculatorMath
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +97,7 @@ class ExampleUnitTest {
         assertEquals("RS", FlmsFormatters.initialsFor("Rajesh Sharma"))
         assertEquals("₹10,00,000", FlmsFormatters.formatInr(1_000_000L))
         assertEquals("22,244", FlmsFormatters.formatIndianNumber(22_244L))
-        assertEquals(LeadStatus.UNDERWRITING, LeadStatus.fromCode("UNDERWRITING"))
+        assertEquals(LeadStatus.PENDING, LeadStatus.fromCode("UNDERWRITING"))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -502,21 +505,14 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun pipelineFilters_matchRequiredSixFilters() {
-        val labels = PipelineFilter.entries.map { it.label }
+    fun leadStatuses_matchRequiredFourStatuses() {
+        val codes = LeadStatus.entries.map { it.code }
         assertEquals(
-            listOf(
-                "Open lead",
-                "New lead",
-                "Document pending",
-                "Approved",
-                "Rejected",
-                "Interested"
-            ),
-            labels
+            listOf("OPEN", "PENDING", "APPROVED", "REJECTED"),
+            codes
         )
-        assertEquals("Document pending", LeadStatus.DOCUMENTS.label)
-        assertEquals("Interested", LeadStatus.INTERESTED.label)
+        assertEquals("Pending Lead", LeadStatus.PENDING.label)
+        assertEquals("Approved Lead", LeadStatus.APPROVED.label)
     }
 
     @Test
@@ -540,7 +536,7 @@ class ExampleUnitTest {
     fun siteVisitsMapHelpers_resolveLeadStatusAndDistinctMarkerHues() {
         val leads = listOf(
             Lead(id = "lead_1", leadNumber = "FLMS-000101", status = LeadStatus.APPROVED.code),
-            Lead(id = "lead_2", leadNumber = "FLMS-000102", status = LeadStatus.DOCUMENTS.code),
+            Lead(id = "lead_2", leadNumber = "FLMS-000102", status = LeadStatus.PENDING.code),
             Lead(id = "lead_3", leadNumber = "FLMS-000103", status = LeadStatus.REJECTED.code)
         )
 
@@ -553,17 +549,17 @@ class ExampleUnitTest {
         assertFalse(hasValidVisitCoordinates(visitNoCoords))
 
         assertEquals(LeadStatus.APPROVED, resolveSiteVisitLeadStatus(visitById, leads))
-        assertEquals(LeadStatus.DOCUMENTS, resolveSiteVisitLeadStatus(visitByNumber, leads))
+        assertEquals(LeadStatus.PENDING, resolveSiteVisitLeadStatus(visitByNumber, leads))
         assertEquals(LeadStatus.REJECTED, resolveSiteVisitLeadStatus(visitNoCoords, leads))
 
         assertEquals(120f, markerHueForLeadStatus(LeadStatus.APPROVED), 0.01f)
-        assertEquals(30f, markerHueForLeadStatus(LeadStatus.DOCUMENTS), 0.01f)
+        assertEquals(35f, markerHueForLeadStatus(LeadStatus.PENDING), 0.01f)
         assertEquals(0f, markerHueForLeadStatus(LeadStatus.REJECTED), 0.01f)
-        assertEquals(270f, markerHueForLeadStatus(LeadStatus.NEW), 0.01f)
+        assertEquals(210f, markerHueForLeadStatus(LeadStatus.OPEN), 0.01f)
     }
 
     @Test
-    fun attendanceDateRange_computesExactDateKeysAndDayBounds() {
+    fun analyticsDateRange_computesExactDateKeysAndDayBounds() {
         val utc = java.util.TimeZone.getTimeZone("UTC")
         // 2026-11-28T12:00:00Z
         val nov28NoonUtc = 1795867200_000L
@@ -571,7 +567,7 @@ class ExampleUnitTest {
             set(2026, java.util.Calendar.NOVEMBER, 28, 12, 0, 0)
             set(java.util.Calendar.MILLISECOND, 0)
         }
-        val range7 = AttendanceDateRange.lastDays(7, nowMillis = cal.timeInMillis, timeZone = utc)
+        val range7 = AnalyticsDateRange.lastDays(7, nowMillis = cal.timeInMillis, timeZone = utc)
         assertEquals("2026-11-22", range7.startDateKey)
         assertEquals("2026-11-28", range7.endDateKey)
         assertEquals(7, range7.presetDays)
@@ -588,7 +584,7 @@ class ExampleUnitTest {
             set(2026, java.util.Calendar.NOVEMBER, 15, 0, 0, 0)
             set(java.util.Calendar.MILLISECOND, 0)
         }.timeInMillis
-        val custom = AttendanceDateRange.fromPickerUtcMillis(endPick, startPick)
+        val custom = AnalyticsDateRange.fromPickerUtcMillis(endPick, startPick)
         assertEquals("2026-11-01", custom.startDateKey)
         assertEquals("2026-11-15", custom.endDateKey)
         assertNull(custom.presetDays)
@@ -607,7 +603,7 @@ class ExampleUnitTest {
         }
 
         // Selected range: Nov 22..Nov 28 (7 days); previous period: Nov 15..Nov 21 (7 days)
-        val range = AttendanceDateRange(startDateKey = "2026-11-22", endDateKey = "2026-11-28", presetDays = 7)
+        val range = AnalyticsDateRange(startDateKey = "2026-11-22", endDateKey = "2026-11-28", presetDays = 7)
         val leads = listOf(
             Lead(id = "1", createdAt = tsUtc(2026, java.util.Calendar.NOVEMBER, 23), disbursedAmount = 300_000L, disbursedAt = tsUtc(2026, java.util.Calendar.NOVEMBER, 23)),
             Lead(id = "2", createdAt = tsUtc(2026, java.util.Calendar.NOVEMBER, 25), disbursedAmount = 0L),
@@ -678,5 +674,148 @@ class ExampleUnitTest {
         assertTrue(adminEffective.isGlobalScope)
         assertTrue(adminEffective.canCreateLead)
         assertTrue(adminEffective.canReviewKyc)
+    }
+
+    @Test
+    fun permissionResolver_appliesBranchOverridesBetweenUserAndRole_andExcludesArchivedProfiles() {
+        val archivedStatusProfile = EmployeeProfile(userId = "u5", role = "RM", status = "ARCHIVED")
+        val archivedFlagProfile = EmployeeProfile(userId = "u6", role = "RM", status = "ACTIVE", archived = true)
+        assertFalse(archivedStatusProfile.isActive)
+        assertFalse(archivedFlagProfile.isActive)
+
+        val rmProfile = EmployeeProfile(userId = "u1", role = "RM", status = "ACTIVE", branchId = "br_west")
+        val catalog = mapOf(
+            "reports.export" to PermissionCatalogEntry(permKey = "reports.export", featureEnabled = true),
+            "calculators.use" to PermissionCatalogEntry(permKey = "calculators.use", featureEnabled = true)
+        )
+        val rolePerms = mapOf(
+            "reports.export" to PermissionActionEntry(effect = "DENY", actions = mapOf("export" to false)),
+            "calculators.use" to PermissionActionEntry(effect = "ALLOW", actions = mapOf("view" to true))
+        )
+        val branchOverrides = mapOf(
+            "reports.export" to PermissionActionEntry(effect = "ALLOW", actions = mapOf("export" to true)),
+            "calculators.use" to PermissionActionEntry(effect = "DENY", actions = mapOf("view" to false))
+        )
+        val userOverrides = mapOf(
+            "calculators.use" to PermissionActionEntry(effect = "ALLOW", actions = mapOf("view" to true))
+        )
+
+        val resolved = PermissionResolver.resolve(
+            profile = rmProfile,
+            backendAdminOrPortalOk = false,
+            catalog = catalog,
+            rolePerms = rolePerms,
+            userOverrides = userOverrides,
+            branchOverrides = branchOverrides
+        )
+        assertTrue(resolved.canExportReports)   // branch ALLOW overrides role DENY
+        assertTrue(resolved.canUseCalculators)  // user ALLOW overrides branch DENY
+    }
+
+    @Test
+    fun authValidation_validatesLoginIdsAndEnterprisePasswordStrength() {
+        assertEquals("emp_rahul.01", AuthValidation.normalizeLoginId("  EMP_Rahul.01 "))
+        assertTrue(AuthValidation.isValidLoginId("emp_rahul.01"))
+        assertFalse(AuthValidation.isValidLoginId("abc")) // too short
+        assertFalse(AuthValidation.isValidLoginId("user with spaces"))
+
+        assertNotNull(AuthValidation.validatePasswordStrength("Short1!"))
+        assertNotNull(AuthValidation.validatePasswordStrength("lowercase1!"))
+        assertNotNull(AuthValidation.validatePasswordStrength("UPPERCASE1!"))
+        assertNotNull(AuthValidation.validatePasswordStrength("NoDigitsHere!"))
+        assertNotNull(AuthValidation.validatePasswordStrength("NoSymbol1234"))
+        assertNull(AuthValidation.validatePasswordStrength("FlmsEnterprise#2026"))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun sessionTimeoutPolicyAndManager_warnAt4Minutes_andExpireAt5Minutes() = runTest {
+        val beforeWarning = SessionTimeoutPolicy.evaluate(lastInteractionMs = 0L, nowMs = 239_000L)
+        assertFalse(beforeWarning.expired)
+        assertFalse(beforeWarning.showWarning)
+        assertEquals(61L, beforeWarning.remainingSeconds)
+
+        val inWarning = SessionTimeoutPolicy.evaluate(lastInteractionMs = 0L, nowMs = 245_000L)
+        assertFalse(inWarning.expired)
+        assertTrue(inWarning.showWarning)
+        assertEquals(55L, inWarning.remainingSeconds)
+
+        val expired = SessionTimeoutPolicy.evaluate(lastInteractionMs = 0L, nowMs = 300_000L)
+        assertTrue(expired.expired)
+        assertEquals(0L, expired.remainingSeconds)
+
+        var now = 1_000L
+        var expiredCalled = 0
+        val manager = SessionTimeoutManager(clockMs = { now })
+        manager.start(backgroundScope) { expiredCalled += 1 }
+
+        // User activity at 2:00 pushes expiry from 5:01 to 7:01
+        now = 121_000L
+        manager.onUserInteraction()
+        now = 360_000L
+        manager.evaluateNow()
+        assertEquals(0, expiredCalled)
+        assertFalse(manager.state.value.showWarning)
+
+        // Advance into warning window (elapsed = 245s from 121s -> 366s)
+        now = 366_000L
+        manager.evaluateNow()
+        assertTrue(manager.state.value.showWarning)
+
+        // Passive interaction while warning is visible does NOT extend until explicit extendSession()
+        now = 370_000L
+        manager.onUserInteraction()
+        manager.extendSession()
+        assertFalse(manager.state.value.showWarning)
+
+        // Advance >= 300s after extendSession() -> expires on evaluateNow()
+        now = 670_000L
+        manager.evaluateNow()
+        assertEquals(1, expiredCalled)
+        assertFalse(manager.state.value.isActive)
+        manager.stop()
+    }
+
+    @Test
+    fun mediaRetentionPolicyHelper_schedulesDeletionOnReject_andCancelsOnReopen() {
+        val nowMs = 1_760_000_000_000L
+        val openLead = Lead(id = "lead_100", status = LeadStatus.PENDING.code)
+
+        val rej = MediaRetentionPolicyHelper.computeLeadStatusRetentionUpdates(
+            previousLead = openLead,
+            nextStatus = LeadStatus.REJECTED,
+            reason = "Verification failed",
+            actorUid = "adm_1",
+            actorName = "Priya Nair",
+            retentionDays = 30,
+            nowMillis = nowMs
+        )
+        assertEquals("REJECTED", rej.transitionType)
+        assertEquals("PENDING_DELETION", rej.fields["mediaRetentionStatus"])
+        assertEquals("Verification failed", rej.fields["rejectionReason"])
+        assertNotNull(rej.operationId)
+        val rejectedAtTs = rej.fields["rejectedAt"] as com.google.firebase.Timestamp
+        val deleteAfterTs = rej.fields["mediaDeleteAfter"] as com.google.firebase.Timestamp
+        assertEquals(30L * MediaRetentionPolicyHelper.DAY_MILLIS, deleteAfterTs.toDate().time - rejectedAtTs.toDate().time)
+
+        val rejectedLead = openLead.copy(
+            status = LeadStatus.REJECTED.code,
+            rejectedAt = rejectedAtTs,
+            mediaRetentionStatus = "PENDING_DELETION",
+            mediaDeleteAfter = deleteAfterTs,
+            operationId = rej.operationId!!
+        )
+        val reopen = MediaRetentionPolicyHelper.computeLeadStatusRetentionUpdates(
+            previousLead = rejectedLead,
+            nextStatus = LeadStatus.PENDING,
+            reason = "Customer appealed",
+            actorUid = "adm_1",
+            actorName = "Priya Nair",
+            nowMillis = nowMs + 86_400_000L
+        )
+        assertEquals("REOPENED_FROM_REJECTED", reopen.transitionType)
+        assertEquals("CANCELLED", reopen.fields["mediaRetentionStatus"])
+        assertNull(reopen.fields["operationId"])
+        assertEquals(rej.operationId, reopen.fields["cancelledOperationId"])
     }
 }

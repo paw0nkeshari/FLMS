@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.OfflineLeadEntity
 import com.example.data.local.PendingFormEntity
 import com.example.data.model.AreaConfig
-import com.example.data.model.AttendanceRecord
 import com.example.data.model.BranchConfig
 import com.example.data.model.DsaPartner
 import com.example.data.model.DsaPayoutStatus
@@ -14,16 +13,26 @@ import com.example.data.model.EffectivePermissions
 import com.example.data.model.EmployeeProfile
 import com.example.data.model.FieldTask
 import com.example.data.model.FlmsAlert
+import com.example.data.model.GeoCountry
+import com.example.data.model.GeoDistrict
+import com.example.data.model.GeoState
 import com.example.data.model.Lead
 import com.example.data.model.LeadDocumentMeta
 import com.example.data.model.LeadHistoryEntry
 import com.example.data.model.LeadStatus
 import com.example.data.model.LoanCatalogItem
+import com.example.data.model.MasterOption
 import com.example.data.model.PermissionActionEntry
 import com.example.data.model.PermissionCatalogEntry
 import com.example.data.model.PermissionResolver
 import com.example.data.model.SiteVisitLog
+import com.example.data.model.TaskHistoryEntry
+import com.example.data.model.TaskPriority
+import com.example.data.model.TaskProgressStatus
 import com.example.data.model.TaskType
+import com.example.data.model.UiFieldConfigDoc
+import com.example.data.model.UiFieldEvaluator
+import com.example.data.model.UiFieldRule
 import com.example.data.model.UiState
 import com.example.data.network.ConnectivityObserver
 import com.example.data.preferences.UserPreferencesRepository
@@ -51,8 +60,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 data class OsNotificationPayload(
@@ -90,7 +97,6 @@ class FlmsViewModel(
 
     private val _backendAdminProbe = MutableStateFlow(false)
 
-    private val todayDateKey: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     private val notifiedAlertIds = mutableSetOf<String>()
     private var initialAlertsLoaded = false
 
@@ -104,6 +110,20 @@ class FlmsViewModel(
 
     val isAccountDeactivated: StateFlow<Boolean> = profileState
         .map { state -> (state as? UiState.Success)?.data?.isActive == false }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    val mustForcePasswordChange: StateFlow<Boolean> = profileState
+        .map { state ->
+            val p = (state as? UiState.Success)?.data
+            p != null && p.isActive && p.mustChangePassword
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    val isTempPasswordExpired: StateFlow<Boolean> = profileState
+        .map { state ->
+            val p = (state as? UiState.Success)?.data
+            p != null && p.isActive && p.isTempPasswordExpired
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
     val permissionCatalog: StateFlow<Map<String, PermissionCatalogEntry>> = repository.observePermissionCatalog()
@@ -121,22 +141,59 @@ class FlmsViewModel(
     val userPermissions: StateFlow<Map<String, PermissionActionEntry>> = repository.observeUserPermissions(currentUserId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
+    val branchPermissions: StateFlow<Map<String, PermissionActionEntry>> = profileState
+        .map { state -> (state as? UiState.Success)?.data?.branchId.orEmpty() }
+        .distinctUntilChanged()
+        .flatMapLatest { branchId ->
+            if (branchId.isBlank()) flowOf(emptyMap())
+            else repository.observeBranchPermissions(branchId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
     val effectivePermissions: StateFlow<EffectivePermissions> = combine(
         profileState,
         _backendAdminProbe,
         permissionCatalog,
         rolePermissions,
-        userPermissions
-    ) { pState, adminProbe, catalog, rPerms, uPerms ->
+        userPermissions,
+        branchPermissions
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val pState = values[0] as UiState<EmployeeProfile?>
+        val adminProbe = values[1] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val catalog = values[2] as Map<String, PermissionCatalogEntry>
+        @Suppress("UNCHECKED_CAST")
+        val rPerms = values[3] as Map<String, PermissionActionEntry>
+        @Suppress("UNCHECKED_CAST")
+        val uPerms = values[4] as Map<String, PermissionActionEntry>
+        @Suppress("UNCHECKED_CAST")
+        val bPerms = values[5] as Map<String, PermissionActionEntry>
         val profile = (pState as? UiState.Success)?.data
         PermissionResolver.resolve(
             profile = profile,
             backendAdminOrPortalOk = adminProbe,
             catalog = catalog,
             rolePerms = rPerms,
-            userOverrides = uPerms
+            userOverrides = uPerms,
+            branchOverrides = bPerms
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), EffectivePermissions())
+
+    val uiFieldConfigs: StateFlow<Map<String, UiFieldConfigDoc>> = repository.observeUiFieldConfigs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val geoCountries: StateFlow<List<GeoCountry>> = repository.observeGeoCountries()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val geoStates: StateFlow<List<GeoState>> = repository.observeGeoStates()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val geoDistricts: StateFlow<List<GeoDistrict>> = repository.observeGeoDistricts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val masterOptions: StateFlow<List<MasterOption>> = repository.observeMasterOptions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val leadsState: StateFlow<UiState<List<Lead>>> = repository.observeLeads(currentUserId)
         .map<List<Lead>, UiState<List<Lead>>> { UiState.Success(it) }
@@ -197,22 +254,6 @@ class FlmsViewModel(
         .map { list -> list.count { !it.read } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0)
 
-    val todayAttendance: StateFlow<AttendanceRecord?> =
-        fieldOpsRepository.observeTodayAttendance(currentUserId, todayDateKey)
-            .catch { error ->
-                unwrapStreamError(error, "attendance/today")
-                emit(null)
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
-
-    val attendanceHistory: StateFlow<List<AttendanceRecord>> =
-        fieldOpsRepository.observeAttendanceHistory(currentUserId)
-            .catch { error ->
-                unwrapStreamError(error, "attendance/history")
-                emit(emptyList())
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
-
     val siteVisits: StateFlow<List<SiteVisitLog>> =
         fieldOpsRepository.observeSiteVisits(currentUserId)
             .catch { error ->
@@ -246,7 +287,7 @@ class FlmsViewModel(
             tasksState.collect { state ->
                 val tasks = (state as? UiState.Success)?.data ?: return@collect
                 val now = System.currentTimeMillis()
-                tasks.filter { !it.completed && it.dueAt != null && it.dueAt.toDate().time < now }
+                tasks.filter { it.isOverdue(now) }
                     .take(5)
                     .forEach { overdueTask ->
                         fieldOpsRepository.createOverdueAlertIfNeeded(currentUserId, overdueTask)
@@ -277,6 +318,17 @@ class FlmsViewModel(
     private fun currentActorName(): String =
         (profileState.value as? UiState.Success)?.data?.name?.ifBlank { authDisplayName } ?: authDisplayName
 
+    fun resolvedUiField(fieldKey: String): UiFieldRule {
+        val p = (profileState.value as? UiState.Success)?.data
+        return UiFieldEvaluator.resolveField(
+            fieldKey = fieldKey,
+            role = p?.role.orEmpty(),
+            branchId = p?.branchId.orEmpty(),
+            uid = currentUserId,
+            configsById = uiFieldConfigs.value
+        )
+    }
+
     fun selectBranchForAreas(branchId: String) {
         _selectedBranchId.value = branchId
     }
@@ -299,6 +351,9 @@ class FlmsViewModel(
                 unwrapStreamError(error, "lead/$leadId/documents")
                 emit(emptyList())
             }
+
+    fun observeTaskHistory(taskId: String): Flow<List<TaskHistoryEntry>> =
+        repository.observeTaskHistory(taskId)
 
     fun syncOfflineLeads(silent: Boolean = false) {
         if (_isSyncing.value) return
@@ -345,10 +400,52 @@ class FlmsViewModel(
 
     fun toggleTaskCompleted(task: FieldTask) {
         viewModelScope.launch {
-            repository.toggleTaskCompleted(task.id, !task.completed)
+            val next = if (task.completed) TaskProgressStatus.OPEN else TaskProgressStatus.COMPLETED
+            repository.updateTaskProgress(task.id, next, currentActorName())
                 .onFailure { err ->
                     _events.tryEmit(err.localizedMessage ?: "Failed to update task")
                 }
+        }
+    }
+
+    fun updateTaskProgress(task: FieldTask, newStatus: TaskProgressStatus, note: String = "") {
+        viewModelScope.launch {
+            repository.updateTaskProgress(task.id, newStatus, currentActorName(), note)
+                .onSuccess { _events.tryEmit("Task marked ${newStatus.label}") }
+                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to update task") }
+        }
+    }
+
+    fun createSelfTask(
+        title: String,
+        description: String,
+        taskType: TaskType,
+        priority: TaskPriority,
+        dueTimestamp: Timestamp,
+        dueLabel: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val profile = (profileState.value as? UiState.Success)?.data
+        viewModelScope.launch {
+            repository.createTask(
+                ownerId = currentUserId,
+                ownerName = currentActorName(),
+                branchId = profile?.branchId.orEmpty(),
+                branchName = profile?.branchName.orEmpty(),
+                assignedByUid = currentUserId,
+                assignedByName = currentActorName(),
+                title = title,
+                description = description,
+                taskType = taskType,
+                priority = priority,
+                dueTimestamp = dueTimestamp,
+                dueLabel = dueLabel
+            ).onSuccess {
+                _events.tryEmit("Task created")
+                onSuccess()
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Failed to create task")
+            }
         }
     }
 
@@ -498,25 +595,11 @@ class FlmsViewModel(
         }
     }
 
-    fun checkInShift(lat: Double, lng: Double, accuracy: Double?, addressLabel: String) {
-        val profile = (profileState.value as? UiState.Success)?.data ?: EmployeeProfile(
-            userId = currentUserId,
-            name = authDisplayName.ifBlank { "Field Officer" },
-            branchId = "br_mumbai_west",
-            branchName = "Mumbai West"
-        )
+    fun logPanUnmasked(lead: Lead) {
+        val perms = effectivePermissions.value
+        val canAuditAdmin = perms.isAdmin || perms.isPortalEligible || perms.canExportReports
         viewModelScope.launch {
-            fieldOpsRepository.checkInShift(profile, todayDateKey, lat, lng, accuracy, addressLabel)
-                .onSuccess { _events.tryEmit("Shift checked in with GPS verification") }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Check-in failed") }
-        }
-    }
-
-    fun checkOutShift(record: AttendanceRecord, lat: Double, lng: Double, addressLabel: String) {
-        viewModelScope.launch {
-            fieldOpsRepository.checkOutShift(record, lat, lng, addressLabel)
-                .onSuccess { _events.tryEmit("Shift checked out") }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Check-out failed") }
+            fieldOpsRepository.logPanUnmaskedAudit(lead, currentActorName(), canAuditAdmin)
         }
     }
 
@@ -535,8 +618,7 @@ class FlmsViewModel(
                 lat = lat,
                 lng = lng,
                 accuracy = accuracy,
-                notes = notes,
-                dateKey = todayDateKey
+                notes = notes
             ).onSuccess {
                 _events.tryEmit("Site visit logged for ${lead.customerName}")
                 onSuccess()

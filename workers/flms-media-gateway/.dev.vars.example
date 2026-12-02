@@ -1,0 +1,11 @@
+# FLMS Media Gateway Local Development & Staging Variables Template
+# Copy this file to .dev.vars for local wrangler dev testing.
+ENVIRONMENT=staging
+FIREBASE_PROJECT_ID=your-staging-firebase-project-id
+FIRESTORE_DATABASE_ID=your-staging-firestore-database-id
+ALLOWED_ORIGINS=http://localhost:5173,https://flms-staging.pages.dev
+DEFAULT_MAX_FILE_SIZE_BYTES=5242880
+DEFAULT_MONTHLY_UPLOAD_QUOTA_BYTES=2147483648
+DEFAULT_STORAGE_BUDGET_BYTES=8589934592
+DEFAULT_MONTHLY_CLASS_A_LIMIT=900000
+DEFAULT_MONTHLY_CLASS_B_LIMIT=9000000

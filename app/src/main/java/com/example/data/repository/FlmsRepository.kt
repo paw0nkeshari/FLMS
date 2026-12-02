@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.content.Context
 import android.util.Log
 import com.example.R
+import com.example.data.firebase.FlmsAuditLogger
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
 import com.example.data.local.OfflineLeadDao
@@ -11,21 +12,31 @@ import com.example.data.local.PendingFormDao
 import com.example.data.local.PendingFormEntity
 import com.example.data.model.AreaConfig
 import com.example.data.model.BranchConfig
+import com.example.data.model.BranchPermissionsDoc
 import com.example.data.model.DocType
 import com.example.data.model.DocVerificationStatus
 import com.example.data.model.DsaPartner
 import com.example.data.model.DsaPayoutStatus
 import com.example.data.model.EmployeeProfile
 import com.example.data.model.FieldTask
+import com.example.data.model.GeoCountry
+import com.example.data.model.GeoDistrict
+import com.example.data.model.GeoState
 import com.example.data.model.Lead
 import com.example.data.model.LeadDocumentMeta
 import com.example.data.model.LeadHistoryEntry
 import com.example.data.model.LeadStatus
 import com.example.data.model.LoanCatalogItem
+import com.example.data.model.MasterOption
+import com.example.data.model.MediaRetentionPolicyHelper
 import com.example.data.model.PermissionActionEntry
 import com.example.data.model.PermissionCatalogEntry
 import com.example.data.model.RolePermissionsDoc
+import com.example.data.model.TaskHistoryEntry
+import com.example.data.model.TaskPriority
+import com.example.data.model.TaskProgressStatus
 import com.example.data.model.TaskType
+import com.example.data.model.UiFieldConfigDoc
 import com.example.data.model.UserPermissionsDoc
 import com.example.data.network.ConnectivityObserver
 import com.google.firebase.Firebase
@@ -247,12 +258,17 @@ class FlmsRepository(
             val monthlyTarget = inviteSnap?.takeIf { hasInvite }?.getLong("monthlyTarget") ?: 20L
             val monthlyVolumeTarget = inviteSnap?.takeIf { hasInvite }?.getLong("monthlyVolumeTarget") ?: 5_000_000L
 
+            val inviteMobile = inviteSnap?.takeIf { hasInvite }?.getString("mobile")
+                ?.filter { it.isDigit() }
+                ?.takeIf { it.length in 10..15 }
+                ?: "9000000000"
+
             val payload = mutableMapOf<String, Any>(
                 "userId" to userId,
                 "employeeId" to empId,
                 "name" to cleanName.take(100),
                 "email" to cleanEmail.ifBlank { "officer@company.com" }.take(160),
-                "mobile" to (inviteSnap?.takeIf { hasInvite }?.getString("mobile") ?: ""),
+                "mobile" to inviteMobile,
                 "role" to assignedRole,
                 "designation" to designation.take(80),
                 "branchId" to branchId,
@@ -380,6 +396,25 @@ class FlmsRepository(
         )
     }
 
+    fun observeBranchPermissions(branchId: String): Flow<Map<String, PermissionActionEntry>> = flow {
+        val uid = auth.currentUser?.uid
+        if (branchId.isBlank() || uid == null) {
+            emit(emptyMap())
+            return@flow
+        }
+        emitAll(
+            db.collection("branch_permissions").document(branchId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObject(BranchPermissionsDoc::class.java)?.overrides ?: emptyMap()
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.GET, "branch_permissions/$branchId", uid)
+                    emit(emptyMap())
+                }
+        )
+    }
+
     suspend fun updateProfilePreferences(
         userId: String,
         biometricEnabled: Boolean,
@@ -423,16 +458,19 @@ class FlmsRepository(
         return try {
             val uid = requireUserId()
             check(uid == userId) { "Refusing cross-user profile update" }
+            val cleanDigits = mobile.filter { it.isDigit() }.take(15)
+            // Note: firestore.rules forbids non-admin self-updates from changing branchId;
+            // branch changes happen only in the Admin Control Panel.
             val updates = mutableMapOf<String, Any>(
                 "name" to name.trim().take(100),
-                "mobile" to mobile.filter { it.isDigit() }.take(15),
                 "designation" to designation.trim().ifBlank { "Relationship Manager" }.take(80),
-                "branchId" to branchId.ifBlank { "br_mumbai_west" }.take(64),
-                "branchName" to branchName.ifBlank { "Mumbai West" }.take(100),
                 "reportsTo" to reportsTo.trim().ifBlank { "Branch Manager" }.take(100),
                 "monthlyTarget" to monthlyTarget.coerceIn(1L, 1000L),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (cleanDigits.length in 10..15) {
+                updates["mobile"] = cleanDigits
+            }
             if (photoBase64 != null) {
                 updates["photoBase64"] = photoBase64.take(200_000)
             }
@@ -684,7 +722,7 @@ class FlmsRepository(
                     snap.toObjects(
                         DsaPartner::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).filter { it.active }.sortedBy { it.dsaCode }
+                    ).filter { it.active && !it.archived }.sortedBy { it.dsaCode }
                 }
                 .catch { error ->
                     unwrapAndLog(error, OperationType.LIST, "dsa_partners", auth.currentUser?.uid)
@@ -702,7 +740,7 @@ class FlmsRepository(
                     snap.toObjects(
                         BranchConfig::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).filter { it.active }.sortedBy { it.name }
+                    ).filter { it.active && !it.archived }.sortedBy { it.name }
                 }
                 .catch { error ->
                     unwrapAndLog(error, OperationType.LIST, "branches", auth.currentUser?.uid)
@@ -725,7 +763,7 @@ class FlmsRepository(
                     snap.toObjects(
                         AreaConfig::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).filter { it.active }.sortedBy { it.name }
+                    ).filter { it.active && !it.archived }.sortedBy { it.name }
                 }
                 .catch { error ->
                     unwrapAndLog(error, OperationType.LIST, path, auth.currentUser?.uid)
@@ -743,7 +781,7 @@ class FlmsRepository(
                     snap.toObjects(
                         LoanCatalogItem::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).filter { it.active }
+                    ).filter { it.active && !it.archived }
                 }
                 .catch { error ->
                     unwrapAndLog(error, OperationType.LIST, "loan_catalog", auth.currentUser?.uid)
@@ -1121,7 +1159,7 @@ class FlmsRepository(
             "subPurpose" to draft.subPurpose,
             "loanAmount" to draft.loanAmount,
             "dsaPayoutStatus" to dsaPayoutStatus,
-            "status" to LeadStatus.NEW.code,
+            "status" to LeadStatus.OPEN.code,
             "nextFollowUpAt" to tomorrowTs,
             "nextFollowUpLabel" to "Tomorrow, 10:30 AM",
             "nextFollowUpType" to TaskType.CALL.code,
@@ -1140,7 +1178,7 @@ class FlmsRepository(
             mapOf(
                 "ownerId" to ownerId,
                 "type" to "CREATED",
-                "status" to LeadStatus.NEW.code,
+                "status" to LeadStatus.OPEN.code,
                 "remark" to "Lead registered in field (${draft.product})",
                 "followUpDateLabel" to "Tomorrow, 10:30 AM",
                 "followUpType" to TaskType.CALL.code,
@@ -1187,6 +1225,18 @@ class FlmsRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+
+        FlmsAuditLogger.recordAuditLog(
+            db = db,
+            userId = ownerId,
+            actionDescription = "Created lead $leadNumber for ${draft.customerName.trim()} (₹${draft.loanAmount})",
+            actorName = ownerName.ifBlank { "Relationship Manager" },
+            portal = "ANDROID",
+            category = "LEAD",
+            action = "LEAD_CREATED",
+            targetType = "LEAD",
+            targetId = leadRef.id
+        )
 
         return LeadSaveOutcome.SyncedOnline(leadId = leadRef.id, leadNumber = leadNumber)
     }
@@ -1336,24 +1386,71 @@ class FlmsRepository(
             require(lead.id.isNotBlank()) { "Lead ID is blank" }
             require(remark.isNotBlank()) { "Remark is required" }
 
-            val updates = mapOf(
+            val retentionDays = runCatching {
+                db.collection("system_settings").document("media_retention").get().await()
+                    .getLong("retentionDays")?.toInt()
+            }.getOrNull() ?: MediaRetentionPolicyHelper.DEFAULT_RETENTION_DAYS
+
+            val transition = MediaRetentionPolicyHelper.computeLeadStatusRetentionUpdates(
+                previousLead = lead,
+                nextStatus = newStatus,
+                reason = remark,
+                actorUid = uid,
+                actorName = actorName,
+                retentionDays = retentionDays
+            )
+
+            val updates = mutableMapOf<String, Any?>(
                 "status" to newStatus.code,
                 "lastRemark" to remark.trim().take(400),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            updates.putAll(transition.fields)
+
             db.collection("leads").document(lead.id).update(updates).await()
 
+            val opSuffix = if (transition.transitionType == "REJECTED" && !transition.operationId.isNullOrBlank()) {
+                " [Retention op: ${transition.operationId}]"
+            } else {
+                ""
+            }
             db.collection("leads").document(lead.id).collection("history").document().set(
                 mapOf(
                     "ownerId" to uid,
                     "type" to "STATUS_CHANGE",
                     "status" to newStatus.code,
-                    "remark" to remark.trim().take(400),
+                    "remark" to (remark.trim() + opSuffix).take(400),
                     "actorName" to actorName.ifBlank { "Relationship Manager" }.take(100),
                     "actorId" to uid,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            if (transition.transitionType == "REOPENED_FROM_REJECTED") {
+                runCatching {
+                    db.collection("leads").document(lead.id).collection("history").document().set(
+                        mapOf(
+                            "ownerId" to uid,
+                            "type" to "MEDIA_RETENTION_CANCELLED",
+                            "status" to newStatus.code,
+                            "remark" to "Pending media deletion cancelled (${transition.cancelledOperationId ?: "no prior opId"}) due to lead reopening.".take(400),
+                            "actorName" to actorName.ifBlank { "Relationship Manager" }.take(100),
+                            "actorId" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "Updated lead ${lead.leadNumber} status to ${newStatus.code} — ${remark.trim()}",
+                actorName = actorName.ifBlank { "Relationship Manager" },
+                portal = "ANDROID",
+                category = "LEAD",
+                action = if (transition.transitionType == "REOPENED_FROM_REJECTED") "LEAD_REOPENED_RETENTION_CANCELLED" else "LEAD_STATUS_UPDATED",
+                targetType = "LEAD",
+                targetId = lead.id
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1391,7 +1488,7 @@ class FlmsRepository(
                 mapOf(
                     "ownerId" to uid,
                     "type" to "FOLLOW_UP",
-                    "status" to lead.status,
+                    "status" to lead.standardizedStatus.code,
                     "remark" to remark.trim().take(400),
                     "followUpDateLabel" to dueLabel.take(80),
                     "followUpType" to taskType.code,
@@ -1407,15 +1504,21 @@ class FlmsRepository(
                 TaskType.DOCS -> "Collect documents · ${lead.customerName}"
                 TaskType.KYC -> "Verify KYC · ${lead.customerName}"
                 TaskType.SYNC -> "Follow-up · ${lead.customerName}"
+                TaskType.GENERAL -> "General task · ${lead.customerName}"
             }
             db.collection("tasks").document().set(
                 mapOf(
                     "ownerId" to uid,
+                    "ownerName" to actorName.ifBlank { "Relationship Manager" }.take(100),
+                    "branchId" to lead.branchId,
+                    "branchName" to lead.branchName,
                     "leadId" to lead.id,
                     "leadNumber" to lead.leadNumber,
                     "customerName" to lead.customerName,
                     "title" to taskTitle.take(160),
                     "taskType" to taskType.code,
+                    "priority" to TaskPriority.MEDIUM.code,
+                    "status" to TaskProgressStatus.OPEN.code,
                     "dueAt" to dueTimestamp,
                     "dueLabel" to dueLabel.take(80),
                     "completed" to false,
@@ -1459,7 +1562,7 @@ class FlmsRepository(
                 mapOf(
                     "ownerId" to uid,
                     "type" to "CALCULATOR_ATTACHED",
-                    "status" to lead.status,
+                    "status" to lead.standardizedStatus.code,
                     "remark" to "Attached EMI estimate: ₹$emiAmount/mo @ $interestRate% for $tenureMonths mos (FOIR ${"%.1f".format(foirPercent)}%)",
                     "actorName" to actorName.ifBlank { "Relationship Manager" }.take(100),
                     "actorId" to uid,
@@ -1476,11 +1579,23 @@ class FlmsRepository(
     }
 
     suspend fun toggleTaskCompleted(taskId: String, completed: Boolean): Result<Unit> {
+        val status = if (completed) TaskProgressStatus.COMPLETED else TaskProgressStatus.OPEN
+        return updateTaskProgress(taskId, status, actorName = "Staff")
+    }
+
+    suspend fun updateTaskProgress(
+        taskId: String,
+        newStatus: TaskProgressStatus,
+        actorName: String,
+        note: String = ""
+    ): Result<Unit> {
         val path = "tasks/$taskId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(taskId.isNotBlank()) { "Task ID is blank" }
+            val completed = newStatus == TaskProgressStatus.COMPLETED
             val payload = mutableMapOf<String, Any>(
+                "status" to newStatus.code,
                 "completed" to completed,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -1490,6 +1605,28 @@ class FlmsRepository(
                 payload["completedAt"] = FieldValue.delete()
             }
             db.collection("tasks").document(taskId).update(payload).await()
+            runCatching {
+                db.collection("tasks").document(taskId).collection("history").document().set(
+                    mapOf(
+                        "actorId" to uid,
+                        "actorName" to actorName.ifBlank { "Staff" }.take(100),
+                        "action" to "STATUS_${newStatus.code}",
+                        "note" to note.trim().take(240),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "Updated task $taskId status to ${newStatus.code}${if (note.isNotBlank()) " — ${note.trim()}" else ""}",
+                actorName = actorName.ifBlank { "Staff" },
+                portal = "ANDROID",
+                category = "TASK",
+                action = "TASK_STATUS_UPDATED",
+                targetType = "TASK",
+                targetId = taskId
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1497,6 +1634,205 @@ class FlmsRepository(
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun createTask(
+        ownerId: String,
+        ownerName: String,
+        branchId: String,
+        branchName: String,
+        assignedByUid: String,
+        assignedByName: String,
+        title: String,
+        description: String,
+        taskType: TaskType,
+        priority: TaskPriority,
+        dueTimestamp: Timestamp,
+        dueLabel: String,
+        leadId: String = "",
+        leadNumber: String = "",
+        customerName: String = ""
+    ): Result<String> {
+        return try {
+            requireUserId()
+            val cleanTitle = title.trim().take(160)
+            require(cleanTitle.length >= 2) { "Task title must be at least 2 characters" }
+            val taskRef = db.collection("tasks").document()
+            val payload = mutableMapOf<String, Any>(
+                "ownerId" to ownerId,
+                "ownerName" to ownerName.ifBlank { "Field Officer" }.take(100),
+                "branchId" to branchId,
+                "branchName" to branchName,
+                "assignedByUid" to assignedByUid,
+                "assignedByName" to assignedByName.ifBlank { "Manager" }.take(100),
+                "title" to cleanTitle,
+                "description" to description.trim().take(400),
+                "taskType" to taskType.code,
+                "priority" to priority.code,
+                "status" to TaskProgressStatus.OPEN.code,
+                "dueAt" to dueTimestamp,
+                "dueLabel" to dueLabel.take(80),
+                "completed" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (leadId.isNotBlank()) payload["leadId"] = leadId
+            if (leadNumber.isNotBlank()) payload["leadNumber"] = leadNumber
+            if (customerName.isNotBlank()) payload["customerName"] = customerName.take(120)
+
+            taskRef.set(payload).await()
+            runCatching {
+                taskRef.collection("history").document().set(
+                    mapOf(
+                        "actorId" to assignedByUid,
+                        "actorName" to assignedByName.ifBlank { "Staff" }.take(100),
+                        "action" to "CREATED",
+                        "note" to "Priority ${priority.label} · Due $dueLabel".take(240),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = assignedByUid.ifBlank { ownerId },
+                actionDescription = "Created task \"$cleanTitle\" assigned to $ownerName (${priority.label})",
+                actorName = assignedByName.ifBlank { "Staff" },
+                portal = "ANDROID",
+                category = "TASK",
+                action = "TASK_CREATED",
+                targetType = "TASK",
+                targetId = taskRef.id
+            )
+            Result.success(taskRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "tasks")
+            Result.failure(e)
+        }
+    }
+
+    fun observeTaskHistory(taskId: String): Flow<List<TaskHistoryEntry>> = flow {
+        if (taskId.isBlank() || auth.currentUser == null) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("tasks").document(taskId).collection("history")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        TaskHistoryEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, "tasks/$taskId/history", auth.currentUser?.uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeGeoCountries(): Flow<List<GeoCountry>> = flow {
+        if (auth.currentUser == null) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("geo_countries")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(GeoCountry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.active && !it.archived }
+                        .sortedBy { it.name }
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, "geo_countries", auth.currentUser?.uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeGeoStates(): Flow<List<GeoState>> = flow {
+        if (auth.currentUser == null) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("geo_states")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(GeoState::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.active && !it.archived }
+                        .sortedBy { it.name }
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, "geo_states", auth.currentUser?.uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeGeoDistricts(): Flow<List<GeoDistrict>> = flow {
+        if (auth.currentUser == null) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("geo_districts")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(GeoDistrict::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.active && !it.archived }
+                        .sortedBy { it.name }
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, "geo_districts", auth.currentUser?.uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeMasterOptions(): Flow<List<MasterOption>> = flow {
+        if (auth.currentUser == null) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("master_options")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(MasterOption::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.active && !it.archived }
+                        .sortedWith(compareBy({ it.optionType }, { it.sortOrder }, { it.label }))
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, "master_options", auth.currentUser?.uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeUiFieldConfigs(): Flow<Map<String, UiFieldConfigDoc>> = flow {
+        if (auth.currentUser == null) {
+            emit(emptyMap())
+            return@flow
+        }
+        emitAll(
+            db.collection("ui_field_configs")
+                .snapshots()
+                .map { snap ->
+                    snap.documents.associate { d ->
+                        val doc = d.toObject(UiFieldConfigDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: UiFieldConfigDoc(id = d.id)
+                        d.id to doc
+                    }
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.LIST, "ui_field_configs", auth.currentUser?.uid)
+                    emit(emptyMap())
+                }
+        )
     }
 
     private fun unwrapAndLog(

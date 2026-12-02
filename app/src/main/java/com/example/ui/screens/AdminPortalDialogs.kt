@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -60,7 +61,7 @@ fun AdminLeadReviewDialog(
     reviewerName: String,
     onDismiss: () -> Unit,
     onReviewDoc: (LeadDocumentMeta, DocVerificationStatus, String) -> Unit,
-    onUpdateAndReassign: (LeadStatus, EmployeeProfile?, Long?, String) -> Unit
+    onUpdateAndReassign: (LeadStatus, EmployeeProfile?, Long?, Boolean, String) -> Unit
 ) {
     val semantic = LocalFlmsColors.current
     var selectedStatus by remember(lead.id) { mutableStateOf(LeadStatus.fromCode(lead.status)) }
@@ -77,6 +78,7 @@ fun AdminLeadReviewDialog(
     var sanctionedInput by remember(lead.id) {
         mutableStateOf((lead.sanctionedAmount ?: lead.loanAmount).toString())
     }
+    var markDisbursed by remember(lead.id) { mutableStateOf(lead.isDisbursed) }
     var remark by remember { mutableStateOf("") }
     var inspectingDoc by remember { mutableStateOf<Pair<DocType, LeadDocumentMeta?>?>(null) }
     var rejectingDoc by remember { mutableStateOf<LeadDocumentMeta?>(null) }
@@ -101,6 +103,34 @@ fun AdminLeadReviewDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (lead.mediaRetentionStatus.isNotBlank() || lead.legalHold || lead.appealActive) {
+                    val fmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+                    val deleteLabel = lead.mediaDeleteAfter?.toDate()?.let { fmt.format(it) }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (lead.legalHold || lead.appealActive) semantic.warningBg else semantic.infoBg
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Media Retention: ${lead.mediaRetentionStatus.ifBlank { "NONE" }}" +
+                                    (if (lead.legalHold) " · LEGAL HOLD" else "") +
+                                    (if (lead.appealActive) " · APPEAL ACTIVE" else ""),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (lead.legalHold || lead.appealActive) semantic.warningFg else semantic.infoFg
+                            )
+                            if (deleteLabel != null) {
+                                Text(
+                                    text = "Scheduled cleanup after $deleteLabel · Op: ${lead.operationId}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (lead.legalHold || lead.appealActive) semantic.warningFg else semantic.infoFg
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Text(
                     text = "KYC & Live Photos (${documents.size} uploaded)",
                     style = MaterialTheme.typography.labelLarge,
@@ -186,6 +216,24 @@ fun AdminLeadReviewDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
 
+                if (selectedStatus == LeadStatus.APPROVED || lead.isDisbursed) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = markDisbursed,
+                            onCheckedChange = { markDisbursed = it },
+                            enabled = selectedStatus == LeadStatus.APPROVED && !lead.isDisbursed
+                        )
+                        Text(
+                            text = if (lead.isDisbursed) "Already disbursed" else "Mark loan as Disbursed upon Approval",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
                 FlmsLabeledTextField(
                     label = "Manager remark",
                     value = remark,
@@ -203,6 +251,7 @@ fun AdminLeadReviewDialog(
                     selectedStatus,
                     chosenOfficer,
                     sanctionedInput.toLongOrNull(),
+                    markDisbursed && selectedStatus == LeadStatus.APPROVED,
                     remark
                 )
             }) {
@@ -518,9 +567,9 @@ fun AdminLeadHistoryModalDialog(
                         val timeText = entry.createdAt?.toDate()?.let { fmt.format(it) } ?: "Pending timestamp"
                         val dotColor = when (entryStatus) {
                             LeadStatus.REJECTED -> semantic.dangerFg
-                            LeadStatus.APPROVED, LeadStatus.DISBURSED -> semantic.successFg
-                            LeadStatus.DOCUMENTS, LeadStatus.UNDERWRITING -> MaterialTheme.colorScheme.secondary
-                            else -> MaterialTheme.colorScheme.primary
+                            LeadStatus.APPROVED -> semantic.successFg
+                            LeadStatus.PENDING -> semantic.warningFg
+                            LeadStatus.OPEN -> MaterialTheme.colorScheme.primary
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

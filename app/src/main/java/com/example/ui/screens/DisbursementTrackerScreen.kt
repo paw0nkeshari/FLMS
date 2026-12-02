@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Download
@@ -115,7 +117,7 @@ fun DisbursementTrackerScreen(
             when (filter) {
                 DisbursementFilter.ALL -> true
                 DisbursementFilter.APPROVED -> st == LeadStatus.APPROVED || (lead.sanctionedAmount ?: 0L) > 0L
-                DisbursementFilter.DISBURSED -> st == LeadStatus.DISBURSED
+                DisbursementFilter.DISBURSED -> lead.isDisbursed
                 DisbursementFilter.DSA_PENDING -> payout == DsaPayoutStatus.PENDING || payout == DsaPayoutStatus.APPROVED
                 DisbursementFilter.DSA_PAID -> payout == DsaPayoutStatus.PAID
             }
@@ -494,14 +496,19 @@ fun DisbursementPayoutDialog(
             }
         )
     }
-    var markDisbursed by remember { mutableStateOf(lead.status == LeadStatus.DISBURSED.code) }
+    var markDisbursed by remember { mutableStateOf(lead.isDisbursed) }
     var remark by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Disbursement & DSA Payout") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "${lead.customerName} (${lead.leadNumber})",
                     style = MaterialTheme.typography.bodySmall,
@@ -544,7 +551,7 @@ fun DisbursementPayoutDialog(
                         .clickable { markDisbursed = !markDisbursed }
                 ) {
                     Checkbox(checked = markDisbursed, onCheckedChange = { markDisbursed = it })
-                    Text("Mark lead status as Disbursed", style = MaterialTheme.typography.bodySmall)
+                    Text("Mark lead as Approved (disbursed)", style = MaterialTheme.typography.bodySmall)
                 }
                 FlmsLabeledTextField(
                     label = "Note (optional)",

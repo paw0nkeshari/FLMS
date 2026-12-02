@@ -4,17 +4,18 @@ import android.content.Context
 import android.location.Location
 import android.util.Log
 import com.example.R
+import com.example.data.firebase.FlmsAuditLogger
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
-import com.example.data.model.AttendanceRecord
 import com.example.data.model.DocVerificationStatus
 import com.example.data.model.DsaPayoutStatus
-import com.example.data.model.EmployeeProfile
 import com.example.data.model.FieldTask
 import com.example.data.model.FlmsAlert
 import com.example.data.model.Lead
 import com.example.data.model.LeadStatus
 import com.example.data.model.SiteVisitLog
+import com.example.data.model.TaskPriority
+import com.example.data.model.TaskProgressStatus
 import com.example.data.model.TaskType
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -107,14 +108,25 @@ class FlmsFieldOpsRepository(
             db.collection("leads").document(lead.id).collection("history").document().set(
                 mapOf(
                     "ownerId" to lead.ownerId.ifBlank { uid },
-                    "type" to "KYC_REVIEW",
-                    "status" to lead.status,
+                    "type" to "KYC_UPLOAD",
+                    "status" to lead.standardizedStatus.code,
                     "remark" to "${if (existingDocId.isNullOrBlank()) "Uploaded" else "Re-uploaded"} ${docDraft.docType.label}",
                     "actorName" to actorName.ifBlank { "Relationship Manager" }.take(100),
                     "actorId" to uid,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "${if (existingDocId.isNullOrBlank()) "Uploaded" else "Re-uploaded"} ${docDraft.docType.label} on lead ${lead.leadNumber}",
+                actorName = actorName.ifBlank { "Relationship Manager" },
+                portal = "ANDROID",
+                category = "KYC",
+                action = "KYC_UPLOADED",
+                targetType = "LEAD_DOCUMENT",
+                targetId = "${lead.id}/${docRef.id}"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -140,9 +152,10 @@ class FlmsFieldOpsRepository(
             val uid = requireUserId()
             require(lead.id.isNotBlank()) { "Lead ID is blank" }
             val fullRemark = "[$channel · $outcome] ${remark.trim()}".trim().take(400)
+            val currentCanonical = lead.standardizedStatus
+            var nextCanonical = currentCanonical
 
-            val historyType = if (channel.equals("WhatsApp", ignoreCase = true)) "WHATSAPP_LOG" else "CALL_LOG"
-            val canUpdateLead = !lead.status.equals(LeadStatus.REJECTED.code, ignoreCase = true)
+            val canUpdateLead = currentCanonical != LeadStatus.REJECTED
 
             if (canUpdateLead) {
                 val updates = mutableMapOf<String, Any>(
@@ -154,10 +167,11 @@ class FlmsFieldOpsRepository(
                     updates["nextFollowUpLabel"] = nextDueLabel.take(80)
                     updates["nextFollowUpType"] = nextTaskType.code
                 }
-                if (lead.status.equals(LeadStatus.NEW.code, ignoreCase = true) &&
+                if (currentCanonical == LeadStatus.OPEN &&
                     !outcome.contains("Not reachable", ignoreCase = true)
                 ) {
-                    updates["status"] = LeadStatus.CONTACTED.code
+                    nextCanonical = LeadStatus.PENDING
+                    updates["status"] = LeadStatus.PENDING.code
                 }
                 db.collection("leads").document(lead.id).update(updates).await()
             }
@@ -165,8 +179,8 @@ class FlmsFieldOpsRepository(
             db.collection("leads").document(lead.id).collection("history").document().set(
                 mapOf(
                     "ownerId" to lead.ownerId.ifBlank { uid },
-                    "type" to historyType,
-                    "status" to lead.status,
+                    "type" to "CALL_LOG",
+                    "status" to nextCanonical.code,
                     "remark" to fullRemark,
                     "followUpDateLabel" to (if (scheduleFollowUp) nextDueLabel.take(80) else ""),
                     "followUpType" to (if (scheduleFollowUp) nextTaskType.code else ""),
@@ -180,11 +194,16 @@ class FlmsFieldOpsRepository(
                 db.collection("tasks").document().set(
                     mapOf(
                         "ownerId" to lead.ownerId.ifBlank { uid },
+                        "ownerName" to lead.ownerName.ifBlank { actorName }.take(100),
+                        "branchId" to lead.branchId,
+                        "branchName" to lead.branchName,
                         "leadId" to lead.id,
                         "leadNumber" to lead.leadNumber,
                         "customerName" to lead.customerName,
                         "title" to "${nextTaskType.label} follow-up · ${lead.customerName}".take(160),
                         "taskType" to nextTaskType.code,
+                        "priority" to TaskPriority.MEDIUM.code,
+                        "status" to TaskProgressStatus.OPEN.code,
                         "dueAt" to nextDueTs,
                         "dueLabel" to nextDueLabel.take(80),
                         "completed" to false,
@@ -225,11 +244,10 @@ class FlmsFieldOpsRepository(
                 0L
             }
 
+            val currentCanonical = lead.standardizedStatus
             val nextStatus = when {
-                markDisbursed -> LeadStatus.DISBURSED.code
-                sanctionedAmount > 0L && lead.status in listOf("NEW", "CONTACTED", "INTERESTED", "DOCUMENTS", "UNDERWRITING") ->
-                    LeadStatus.APPROVED.code
-                else -> lead.status
+                markDisbursed || sanctionedAmount > 0L -> LeadStatus.APPROVED.code
+                else -> currentCanonical.code
             }
 
             val fullRemark = remark.trim().ifBlank {
@@ -259,7 +277,7 @@ class FlmsFieldOpsRepository(
             db.collection("leads").document(lead.id).collection("history").document().set(
                 mapOf(
                     "ownerId" to lead.ownerId.ifBlank { uid },
-                    "type" to "DISBURSEMENT",
+                    "type" to "DISBURSED_UPDATE",
                     "status" to nextStatus,
                     "remark" to fullRemark,
                     "actorName" to actorName.ifBlank { "Relationship Manager" }.take(100),
@@ -267,6 +285,17 @@ class FlmsFieldOpsRepository(
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "Updated disbursement/sanction on ${lead.leadNumber}: $fullRemark",
+                actorName = actorName.ifBlank { "Relationship Manager" },
+                portal = "ANDROID",
+                category = "LEAD",
+                action = if (markDisbursed) "LEAD_DISBURSED" else "LEAD_SANCTION_UPDATED",
+                targetType = "LEAD",
+                targetId = lead.id
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -276,113 +305,39 @@ class FlmsFieldOpsRepository(
         }
     }
 
-    fun observeTodayAttendance(userId: String, dateKey: String): Flow<AttendanceRecord?> = flow {
-        if (userId.isBlank() || dateKey.isBlank()) {
-            emit(null)
-            return@flow
+    suspend fun logPanUnmaskedAudit(
+        lead: Lead,
+        actorName: String,
+        canWriteAdminAudit: Boolean
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        runCatching {
+            db.collection("leads").document(lead.id).collection("history").document().set(
+                mapOf(
+                    "ownerId" to lead.ownerId.ifBlank { uid },
+                    "type" to "PAN_UNMASKED",
+                    "status" to lead.standardizedStatus.code,
+                    "remark" to "Viewed unmasked PAN for ${lead.leadNumber.ifBlank { lead.id }}",
+                    "actorName" to actorName.ifBlank { "Staff" }.take(100),
+                    "actorId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
         }
-        val docId = "${userId}_${dateKey}"
-        emitAll(
-            db.collection("attendance").document(docId)
-                .snapshots()
-                .map { snap ->
-                    snap.toObject(
-                        AttendanceRecord::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+        if (canWriteAdminAudit) {
+            runCatching {
+                db.collection("admin_audit_logs").document().set(
+                    mapOf(
+                        "actorUid" to uid,
+                        "actorName" to actorName.ifBlank { "Manager" }.take(100),
+                        "targetType" to "LEAD",
+                        "targetId" to lead.id,
+                        "action" to "PAN_UNMASKED",
+                        "reason" to "Unmasked PAN for ${lead.leadNumber} (${lead.customerName})".take(400),
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
-                }
-                .catch { error ->
-                    unwrapAndLog(error, OperationType.GET, "attendance/$docId", userId)
-                    throw error
-                }
-        )
-    }
-
-    fun observeAttendanceHistory(userId: String): Flow<List<AttendanceRecord>> = flow {
-        if (userId.isBlank()) {
-            emit(emptyList())
-            return@flow
-        }
-        emitAll(
-            db.collection("attendance")
-                .whereEqualTo("userId", userId)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(
-                        AttendanceRecord::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.dateKey }
-                }
-                .catch { error ->
-                    unwrapAndLog(error, OperationType.LIST, "attendance", userId)
-                    throw error
-                }
-        )
-    }
-
-    suspend fun checkInShift(
-        profile: EmployeeProfile,
-        dateKey: String,
-        lat: Double,
-        lng: Double,
-        accuracy: Double?,
-        addressLabel: String
-    ): Result<Unit> {
-        val docId = "${profile.userId}_$dateKey"
-        return try {
-            val uid = requireUserId()
-            check(uid == profile.userId) { "Owner mismatch" }
-            val payload = mapOf<String, Any?>(
-                "userId" to uid,
-                "employeeName" to profile.name.ifBlank { "Field Officer" }.take(100),
-                "branchId" to profile.branchId.ifBlank { "br_mumbai_west" }.take(64),
-                "branchName" to profile.branchName.ifBlank { "Mumbai West" }.take(100),
-                "dateKey" to dateKey,
-                "status" to "CHECKED_IN",
-                "checkInAt" to FieldValue.serverTimestamp(),
-                "checkInLat" to lat,
-                "checkInLng" to lng,
-                "checkInAccuracyMeters" to accuracy,
-                "checkInAddress" to addressLabel.take(240),
-                "visitCount" to 0L,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            ).mapNotNull { (k, v) -> v?.let { k to it } }.toMap()
-            db.collection("attendance").document(docId).set(payload).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, "attendance/$docId")
-            Result.failure(e)
-        }
-    }
-
-    suspend fun checkOutShift(
-        record: AttendanceRecord,
-        lat: Double,
-        lng: Double,
-        addressLabel: String
-    ): Result<Unit> {
-        val docId = record.id.ifBlank { "${record.userId}_${record.dateKey}" }
-        return try {
-            val uid = requireUserId()
-            check(uid == record.userId) { "Owner mismatch" }
-            val updates = mapOf(
-                "status" to "CHECKED_OUT",
-                "checkOutAt" to FieldValue.serverTimestamp(),
-                "checkOutLat" to lat,
-                "checkOutLng" to lng,
-                "checkOutAddress" to addressLabel.take(240),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            db.collection("attendance").document(docId).update(updates).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "attendance/$docId")
-            Result.failure(e)
+                ).await()
+            }
         }
     }
 
@@ -414,8 +369,7 @@ class FlmsFieldOpsRepository(
         lat: Double,
         lng: Double,
         accuracy: Double?,
-        notes: String,
-        dateKey: String
+        notes: String
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
@@ -449,26 +403,26 @@ class FlmsFieldOpsRepository(
             db.collection("leads").document(lead.id).collection("history").document().set(
                 mapOf(
                     "ownerId" to lead.ownerId.ifBlank { uid },
-                    "type" to "SITE_VISIT",
-                    "status" to lead.status,
+                    "type" to "FOLLOW_UP",
+                    "status" to lead.standardizedStatus.code,
                     "remark" to "Site visit check-in$distText: $cleanNotes".take(400),
                     "actorName" to actorName.ifBlank { "Relationship Manager" }.take(100),
                     "actorId" to uid,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "Logged GPS site visit on ${lead.leadNumber} (${lead.customerName})$distText: $cleanNotes",
+                actorName = actorName.ifBlank { "Field Officer" },
+                portal = "ANDROID",
+                category = "SITE_VISIT",
+                action = "SITE_VISIT_LOGGED",
+                targetType = "LEAD",
+                targetId = lead.id
+            )
 
-            val attendanceRef = db.collection("attendance").document("${uid}_$dateKey")
-            val attSnap = runCatching { attendanceRef.get().await() }.getOrNull()
-            if (attSnap != null && attSnap.exists()) {
-                val currentVisits = (attSnap.getLong("visitCount") ?: 0L).coerceAtMost(499L)
-                attendanceRef.update(
-                    mapOf(
-                        "visitCount" to (currentVisits + 1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

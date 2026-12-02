@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -54,67 +55,69 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.auth.AuthHelper
+import com.example.auth.BiometricReadiness
+import com.example.data.preferences.UserPreferencesRepository
 import com.example.ui.components.FlmsCard
 import com.example.ui.components.FlmsLabeledTextField
 import com.example.ui.components.FlmsOutlinedButton
 import com.example.ui.components.FlmsPrimaryButton
 import com.example.ui.theme.LocalFlmsColors
+import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
     biometricPreferenceEnabled: Boolean,
+    hasBiometricEnvelope: Boolean = false,
+    timedOutByInactivity: Boolean = false,
     savedWorkEmail: String,
+    savedLoginId: String = "",
+    preferences: UserPreferencesRepository,
     onAuthSuccess: (emailHint: String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val semantic = LocalFlmsColors.current
+    val biometricReadiness = remember(context) { AuthHelper.inspectBiometricReadiness(context) }
 
-    var workEmail by rememberSaveable { mutableStateOf(savedWorkEmail) }
+    var identifier by rememberSaveable { mutableStateOf(savedLoginId.ifBlank { savedWorkEmail }) }
     var password by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showForgotDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        AuthHelper.attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            scope = scope,
-            onAuthSuccess = { onAuthSuccess(workEmail) },
-            onUnauthenticated = { }
-        )
+    LaunchedEffect(savedLoginId, savedWorkEmail) {
+        if (identifier.isBlank()) {
+            val hint = savedLoginId.ifBlank { savedWorkEmail }
+            if (hint.isNotBlank()) identifier = hint
+        }
     }
 
-    fun launchCorporateGoogleSignIn() {
+    fun launchPasswordSignIn() {
         isLoading = true
         errorMessage = null
-        AuthHelper.onGoogleSignInClicked(
-            context = context,
-            credentialManager = credentialManager,
-            scope = scope,
-            onAuthSuccess = {
-                isLoading = false
-                onAuthSuccess(workEmail)
-            },
-            onAuthError = { msg ->
-                isLoading = false
-                errorMessage = msg
-            },
-            onAuthCancelled = {
-                isLoading = false
+        scope.launch {
+            val result = AuthHelper.signInWithIdentifierAndPassword(
+                context = context,
+                identifier = identifier,
+                password = password,
+                preferences = preferences
+            )
+            isLoading = false
+            result.onSuccess { resolvedEmail ->
+                onAuthSuccess(resolvedEmail)
+            }.onFailure { err ->
+                errorMessage = err.localizedMessage ?: "Sign in failed"
             }
-        )
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .imePadding()
     ) {
         Column(
             modifier = Modifier
@@ -122,7 +125,6 @@ fun LoginScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Deep indigo-purple header matching Page 1 of PDF
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -169,7 +171,6 @@ fun LoginScreen(
                 }
             }
 
-            // Overlapping white card matching Page 1
             FlmsCard(
                 modifier = Modifier
                     .widthIn(max = 520.dp)
@@ -179,13 +180,13 @@ fun LoginScreen(
             ) {
                 Column(modifier = Modifier.padding(4.dp)) {
                     FlmsLabeledTextField(
-                        label = "Work email",
-                        value = workEmail,
+                        label = "FLMS Login ID or Auth Email",
+                        value = identifier,
                         onValueChange = {
-                            workEmail = it
+                            identifier = it
                             errorMessage = null
                         },
-                        placeholder = "name@company.com",
+                        placeholder = "emp_rahul or name@company.com",
                         testTag = "login_email_input",
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Email,
@@ -210,7 +211,7 @@ fun LoginScreen(
                             imeAction = ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(
-                            onDone = { launchCorporateGoogleSignIn() }
+                            onDone = { launchPasswordSignIn() }
                         ),
                         trailingIcon = {
                             IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -233,10 +234,28 @@ fun LoginScreen(
                             modifier = Modifier.testTag("forgot_password_button")
                         ) {
                             Text(
-                                text = "Forgot password?",
+                                text = "Request password reset",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 textDecoration = TextDecoration.Underline
+                            )
+                        }
+                    }
+
+                    if (timedOutByInactivity && errorMessage == null) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .testTag("inactivity_timeout_banner"),
+                            color = semantic.warningBg,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = "Signed out automatically after 5 minutes of inactivity to protect enterprise lending data.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.warningFg,
+                                modifier = Modifier.padding(12.dp)
                             )
                         }
                     }
@@ -272,42 +291,37 @@ fun LoginScreen(
                     } else {
                         FlmsPrimaryButton(
                             text = "Sign in",
-                            onClick = { launchCorporateGoogleSignIn() },
+                            onClick = { launchPasswordSignIn() },
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "sign_in_button"
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     FlmsOutlinedButton(
-                        text = "Unlock with biometrics",
+                        text = if (hasBiometricEnvelope) "Sign in with biometrics" else "Biometric unlock",
                         onClick = {
-                            if (!AuthHelper.canUseBiometrics(context)) {
-                                errorMessage = "Biometrics are not enrolled on this device. Use Sign in."
+                            if (biometricReadiness is BiometricReadiness.Unavailable) {
+                                errorMessage = biometricReadiness.reason
                                 return@FlmsOutlinedButton
                             }
-                            AuthHelper.promptBiometricUnlock(
+                            errorMessage = null
+                            AuthHelper.authenticateWithBiometrics(
                                 context = context,
-                                title = "Unlock FLMS",
-                                subtitle = "Authenticate to restore your work session",
-                                onSucceeded = {
-                                    isLoading = true
-                                    AuthHelper.attemptAutoSignIn(
-                                        context = context,
-                                        credentialManager = credentialManager,
-                                        scope = scope,
-                                        onAuthSuccess = {
-                                            isLoading = false
-                                            onAuthSuccess(workEmail)
-                                        },
-                                        onUnauthenticated = {
-                                            isLoading = false
-                                            launchCorporateGoogleSignIn()
-                                        }
-                                    )
+                                preferences = preferences,
+                                scope = scope,
+                                title = "Biometric Login · FLMS",
+                                subtitle = if (hasBiometricEnvelope) {
+                                    "Verify biometrics to unseal hardware-encrypted credentials"
+                                } else {
+                                    "Sign in with password first to enroll biometrics in Profile"
+                                },
+                                onPasswordSignInSucceeded = { resolvedEmail ->
+                                    onAuthSuccess(resolvedEmail)
                                 },
                                 onError = { msg ->
+                                    isLoading = false
                                     errorMessage = msg
                                 }
                             )
@@ -318,23 +332,35 @@ fun LoginScreen(
                         contentColor = MaterialTheme.colorScheme.onSurface
                     )
 
-                    if (biometricPreferenceEnabled) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Biometric quick-unlock is active for this device.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val bioStatusText = when (biometricReadiness) {
+                        BiometricReadiness.StrongHardwareReady ->
+                            if (hasBiometricEnvelope) {
+                                "Hardware AES-GCM biometric credential sealed on this device."
+                            } else if (biometricPreferenceEnabled) {
+                                "Hardware KeyStore biometric unlock is active on this device."
+                            } else {
+                                "Hardware biometrics ready (enroll inside Profile after sign-in)."
+                            }
+                        BiometricReadiness.DeviceCredentialReady ->
+                            "Sign in with Login ID & password (hardware Strong Biometrics required to seal credentials)."
+                        is BiometricReadiness.Unavailable ->
+                            biometricReadiness.reason
                     }
+                    Text(
+                        text = bioStatusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.weight(1f))
 
             Text(
-                text = "No public sign-up. Accounts are created by your Admin.",
+                text = "Enterprise staff accounts are provisioned by an FLMS Administrator. Public self-registration is disabled.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -346,17 +372,94 @@ fun LoginScreen(
     }
 
     if (showForgotDialog) {
+        var resetIdentifier by rememberSaveable { mutableStateOf(identifier) }
+        var employeeName by rememberSaveable { mutableStateOf("") }
+        var contactNote by rememberSaveable { mutableStateOf("") }
+        var resetSending by remember { mutableStateOf(false) }
+        var resetFeedback by remember { mutableStateOf<String?>(null) }
+        var resetError by remember { mutableStateOf<String?>(null) }
+
         AlertDialog(
-            onDismissRequest = { showForgotDialog = false },
-            title = { Text("Reset Password") },
+            onDismissRequest = { if (!resetSending) showForgotDialog = false },
+            title = { Text("Request Password Reset") },
             text = {
-                Text(
-                    "FLMS employee credentials are managed centrally by your Branch Admin. Contact your Admin or sign in with your corporate Google workspace account."
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Submit a reset request to your FLMS Administrator. Your Admin will verify and issue a new temporary password.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlmsLabeledTextField(
+                        label = "FLMS Login ID or Auth Email",
+                        value = resetIdentifier,
+                        onValueChange = {
+                            resetIdentifier = it
+                            resetError = null
+                            resetFeedback = null
+                        },
+                        placeholder = "emp_rahul",
+                        testTag = "forgot_password_email_input"
+                    )
+                    FlmsLabeledTextField(
+                        label = "Full Name (optional)",
+                        value = employeeName,
+                        onValueChange = { employeeName = it },
+                        placeholder = "Rahul Sharma",
+                        testTag = "forgot_password_name_input"
+                    )
+                    FlmsLabeledTextField(
+                        label = "Callback Mobile / Note (optional)",
+                        value = contactNote,
+                        onValueChange = { contactNote = it },
+                        placeholder = "Ext / mobile or branch note",
+                        testTag = "forgot_password_note_input"
+                    )
+                    if (resetError != null) {
+                        Text(
+                            text = resetError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (resetFeedback != null) {
+                        Text(
+                            text = resetFeedback.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.successFg
+                        )
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = { showForgotDialog = false }) {
-                    Text("Got it")
+                TextButton(
+                    enabled = !resetSending,
+                    onClick = {
+                        resetSending = true
+                        resetError = null
+                        resetFeedback = null
+                        scope.launch {
+                            val res = AuthHelper.submitPasswordResetRequest(
+                                context = context,
+                                loginIdOrEmail = resetIdentifier,
+                                employeeName = employeeName,
+                                contactNote = contactNote
+                            )
+                            resetSending = false
+                            res.onSuccess {
+                                resetFeedback = "Reset request sent to Admin Control Panel. Contact your Administrator for your temporary password."
+                            }.onFailure { err ->
+                                resetError = err.localizedMessage ?: "Unable to submit reset request."
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("forgot_password_submit_button")
+                ) {
+                    Text(if (resetSending) "Submitting..." else "Submit Request", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !resetSending, onClick = { showForgotDialog = false }) {
+                    Text("Close")
                 }
             }
         )

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +46,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.auth.AuthHelper
+import com.example.auth.SessionTimeoutManager
+import com.example.data.model.UiFieldCatalog
+import com.example.data.model.UiFieldEvaluator
 import com.example.data.model.UiState
 import com.example.data.network.ConnectivityObserver
 import com.example.data.preferences.UserPreferencesRepository
@@ -56,15 +62,16 @@ import com.example.ui.components.MainNavTab
 import com.example.ui.screens.AddLeadFlowScreen
 import com.example.ui.screens.AdminPortalScreen
 import com.example.ui.screens.AlertsScreen
-import com.example.ui.screens.AttendanceScreen
 import com.example.ui.screens.CalculatorsScreen
 import com.example.ui.screens.DisbursementTrackerScreen
+import com.example.ui.screens.ForcePasswordChangeScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.LeadDetailsScreen
 import com.example.ui.screens.LeadPipelineScreen
 import com.example.ui.screens.LeadsScreen
 import com.example.ui.screens.PendingOutboxScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.SiteVisitsScreen
 import com.example.ui.screens.TasksScreen
 import com.example.ui.viewmodel.AddLeadViewModel
 import com.example.ui.viewmodel.AdminPortalViewModel
@@ -81,7 +88,7 @@ object FlmsRoutes {
     const val ADD_LEAD = "add_lead"
     const val ALERTS = "alerts"
     const val DISBURSEMENTS = "disbursements"
-    const val ATTENDANCE = "attendance"
+    const val SITE_VISITS = "site_visits"
     const val ADMIN_PORTAL = "admin_portal"
     const val PENDING_OUTBOX = "pending_outbox"
     const val LEAD_DETAILS = "lead_details/{leadId}"
@@ -103,6 +110,7 @@ fun FlmsAuthenticatedShell(
     adminRepository: FlmsAdminRepository,
     preferences: UserPreferencesRepository,
     connectivityObserver: ConnectivityObserver,
+    sessionTimeoutManager: SessionTimeoutManager,
     biometricEnabled: Boolean,
     notificationsEnabled: Boolean,
     darkThemeEnabled: Boolean,
@@ -175,15 +183,40 @@ fun FlmsAuthenticatedShell(
     val dsaPartners by flmsViewModel.dsaPartners.collectAsStateWithLifecycle()
     val alerts by flmsViewModel.alerts.collectAsStateWithLifecycle()
     val unreadAlertCount by flmsViewModel.unreadAlertCount.collectAsStateWithLifecycle()
-    val todayAttendance by flmsViewModel.todayAttendance.collectAsStateWithLifecycle()
-    val attendanceHistory by flmsViewModel.attendanceHistory.collectAsStateWithLifecycle()
     val siteVisits by flmsViewModel.siteVisits.collectAsStateWithLifecycle()
     val effectivePermissions by flmsViewModel.effectivePermissions.collectAsStateWithLifecycle()
     val isAccountDeactivated by flmsViewModel.isAccountDeactivated.collectAsStateWithLifecycle()
+    val mustForcePasswordChange by flmsViewModel.mustForcePasswordChange.collectAsStateWithLifecycle()
+    val isTempPasswordExpired by flmsViewModel.isTempPasswordExpired.collectAsStateWithLifecycle()
+    val uiFieldConfigs by flmsViewModel.uiFieldConfigs.collectAsStateWithLifecycle()
+    val geoCountries by flmsViewModel.geoCountries.collectAsStateWithLifecycle()
+    val geoStates by flmsViewModel.geoStates.collectAsStateWithLifecycle()
+    val geoDistricts by flmsViewModel.geoDistricts.collectAsStateWithLifecycle()
+    val masterOptions by flmsViewModel.masterOptions.collectAsStateWithLifecycle()
+    val timeoutState by sessionTimeoutManager.state.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
     val ownerName = profile?.name?.ifBlank { displayName } ?: displayName.ifBlank { "Relationship Manager" }
     val activeLeads = (leadsState as? UiState.Success)?.data.orEmpty()
+    val resolvedUiFields = remember(profile?.role, profile?.branchId, uid, uiFieldConfigs) {
+        UiFieldCatalog.items.associate { item ->
+            item.key to UiFieldEvaluator.resolveField(
+                fieldKey = item.key,
+                role = profile?.role.orEmpty(),
+                branchId = profile?.branchId.orEmpty(),
+                uid = uid,
+                configsById = uiFieldConfigs
+            )
+        }
+    }
+
+    LaunchedEffect(profile?.loginId, profile?.email, email) {
+        val pairedEmail = profile?.email?.ifBlank { email } ?: email
+        val pairedId = profile?.loginId.orEmpty()
+        if (pairedId.isNotBlank() && pairedEmail.isNotBlank()) {
+            preferences.rememberPairedLogin(pairedId, pairedEmail)
+        }
+    }
 
     if (isAccountDeactivated) {
         Scaffold(
@@ -235,6 +268,22 @@ fun FlmsAuthenticatedShell(
                 }
             }
         }
+        return
+    }
+
+    if (mustForcePasswordChange || isTempPasswordExpired) {
+        ForcePasswordChangeScreen(
+            employeeName = ownerName,
+            loginId = profile?.loginId.orEmpty(),
+            isTempPasswordExpired = isTempPasswordExpired,
+            preferences = preferences,
+            onCompleted = {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("Password updated. Welcome to FLMS.")
+                }
+            },
+            onSignOut = onSignOut
+        )
         return
     }
 
@@ -299,7 +348,7 @@ fun FlmsAuthenticatedShell(
                     isOnline = isOnline,
                     isSyncing = isSyncing,
                     alertsUnreadCount = unreadAlertCount,
-                    todayAttendance = todayAttendance,
+                    siteVisitsCount = siteVisits.size,
                     onRetrySync = { flmsViewModel.syncOfflineLeads(silent = false) },
                     onResumePendingForm = { draft ->
                         addLeadViewModel.loadPendingForm(draft)
@@ -344,15 +393,9 @@ fun FlmsAuthenticatedShell(
                             launchSingleTop = true
                         }
                     },
-                    onOpenAttendance = {
-                        if (effectivePermissions.canUseAttendance) {
-                            navController.navigate(FlmsRoutes.ATTENDANCE) {
-                                launchSingleTop = true
-                            }
-                        } else {
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar("Field Attendance is currently disabled by Admin.")
-                            }
+                    onOpenSiteVisits = {
+                        navController.navigate(FlmsRoutes.SITE_VISITS) {
+                            launchSingleTop = true
                         }
                     },
                     onOpenAdminPortal = {
@@ -409,7 +452,24 @@ fun FlmsAuthenticatedShell(
                 TasksScreen(
                     tasksState = tasksState,
                     offlineLeads = offlineLeads,
+                    canCreateTask = effectivePermissions.canCreateTask,
+                    canEditTask = effectivePermissions.canEditTask,
                     onToggleTask = { task -> flmsViewModel.toggleTaskCompleted(task) },
+                    onUpdateTaskProgress = { task, newStatus, note ->
+                        flmsViewModel.updateTaskProgress(task, newStatus, note)
+                    },
+                    onCreateTask = { title, description, taskType, priority, dueTs, dueLabel, onDone ->
+                        flmsViewModel.createSelfTask(
+                            title = title,
+                            description = description,
+                            taskType = taskType,
+                            priority = priority,
+                            dueTimestamp = dueTs,
+                            dueLabel = dueLabel,
+                            onSuccess = onDone
+                        )
+                    },
+                    observeTaskHistory = { taskId -> flmsViewModel.observeTaskHistory(taskId) },
                     onRetrySync = { flmsViewModel.syncOfflineLeads(silent = false) },
                     onOpenLead = { leadId ->
                         navController.navigate(FlmsRoutes.leadDetails(leadId)) {
@@ -475,6 +535,31 @@ fun FlmsAuthenticatedShell(
                     onUpdateProfilePhoto = { base64, localPath ->
                         flmsViewModel.updateProfilePhoto(base64, localPath)
                     },
+                    onChangePassword = { currentPw, newPw, confirmPw ->
+                        AuthHelper.reauthenticateAndUpdatePassword(
+                            context = context,
+                            preferences = preferences,
+                            currentPassword = currentPw,
+                            newPassword = newPw,
+                            confirmPassword = confirmPw
+                        )
+                    },
+                    onEnrollBiometricLogin = { currentPw, onDone ->
+                        AuthHelper.enrollBiometricPasswordLogin(
+                            context = context,
+                            currentPassword = currentPw,
+                            preferences = preferences,
+                            scope = coroutineScope,
+                            onResult = { res ->
+                                if (res.isSuccess) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Hardware biometric login enabled.")
+                                    }
+                                }
+                                onDone(res)
+                            }
+                        )
+                    },
                     onSignOut = onSignOut
                 )
             }
@@ -521,19 +606,11 @@ fun FlmsAuthenticatedShell(
                 )
             }
 
-            composable(FlmsRoutes.ATTENDANCE) {
-                AttendanceScreen(
-                    todayAttendance = todayAttendance,
-                    attendanceHistory = attendanceHistory,
+            composable(FlmsRoutes.SITE_VISITS) {
+                SiteVisitsScreen(
                     siteVisits = siteVisits,
                     leadsState = leadsState,
                     onBack = { navController.popBackStack() },
-                    onCheckInShift = { lat, lng, acc, label ->
-                        flmsViewModel.checkInShift(lat, lng, acc, label)
-                    },
-                    onCheckOutShift = { record, lat, lng, label ->
-                        flmsViewModel.checkOutShift(record, lat, lng, label)
-                    },
                     onLogSiteVisit = { lead, lat, lng, acc, notes, onDone ->
                         flmsViewModel.logSiteVisit(lead, lat, lng, acc, notes, onDone)
                     }
@@ -554,8 +631,10 @@ fun FlmsAuthenticatedShell(
                 }
                 AdminPortalScreen(
                     adminViewModel = adminViewModel,
+                    currentActorUid = uid,
                     currentActorName = ownerName,
                     isAdminAccount = effectivePermissions.isAdmin,
+                    effectivePermissions = effectivePermissions,
                     onBack = { navController.popBackStack() },
                     onShowMessage = { msg ->
                         coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
@@ -583,6 +662,11 @@ fun FlmsAuthenticatedShell(
                     areas = areas,
                     loanCatalog = loanCatalog,
                     dsaPartners = dsaPartners,
+                    geoCountries = geoCountries,
+                    geoStates = geoStates,
+                    geoDistricts = geoDistricts,
+                    masterOptions = masterOptions,
+                    resolvedUiFields = resolvedUiFields,
                     ownerName = ownerName,
                     onBranchSelected = { branch -> flmsViewModel.selectBranchForAreas(branch.id) },
                     onLeadSaved = { outcome ->
@@ -633,6 +717,11 @@ fun FlmsAuthenticatedShell(
                     history = history,
                     documents = documents,
                     dsaPartners = dsaPartners,
+                    canUnmaskPan = effectivePermissions.canUnmaskPan,
+                    panSectionVisible = resolvedUiFields["kyc.panUnmaskSection"]?.visible ?: true,
+                    canEditLead = effectivePermissions.canEditLead,
+                    canUploadKyc = effectivePermissions.canUploadKyc,
+                    onUnmaskPan = { lead -> flmsViewModel.logPanUnmasked(lead) },
                     onBack = { navController.popBackStack() },
                     onOpenCalculatorForLead = { lead ->
                         navController.navigate(
@@ -759,5 +848,37 @@ fun FlmsAuthenticatedShell(
                 .navigationBarsPadding()
                 .padding(bottom = if (showBottomBar) 90.dp else 16.dp, start = 16.dp, end = 16.dp)
         )
+
+        if (timeoutState.showWarning) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Session Expiring Soon") },
+                text = {
+                    Text(
+                        "You have been inactive for 4 minutes. For enterprise security, FLMS will sign you out automatically in ${timeoutState.warningSecondsLeft}s.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { sessionTimeoutManager.extendSession() },
+                        modifier = Modifier.testTag("stay_signed_in_button")
+                    ) {
+                        Text("Stay Signed In", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            sessionTimeoutManager.stop()
+                            onSignOut()
+                        },
+                        modifier = Modifier.testTag("timeout_sign_out_button")
+                    ) {
+                        Text("Sign Out Now", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            )
+        }
     }
 }

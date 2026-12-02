@@ -59,6 +59,11 @@ import androidx.core.content.ContextCompat
 import com.example.data.model.AreaConfig
 import com.example.data.model.BranchConfig
 import com.example.data.model.DsaPartner
+import com.example.data.model.GeoCountry
+import com.example.data.model.GeoDistrict
+import com.example.data.model.GeoState
+import com.example.data.model.MasterOption
+import com.example.data.model.UiFieldRule
 import com.example.ui.components.FlmsCard
 import com.example.ui.components.FlmsDropdownField
 import com.example.ui.components.FlmsLabeledTextField
@@ -76,10 +81,47 @@ import java.util.Locale
 fun AddLeadStep1Content(
     state: AddLeadFormState,
     viewModel: AddLeadViewModel,
-    dsaPartners: List<DsaPartner> = emptyList()
+    dsaPartners: List<DsaPartner> = emptyList(),
+    masterOptions: List<MasterOption> = emptyList(),
+    resolvedUiFields: Map<String, UiFieldRule> = emptyMap()
 ) {
     val semantic = LocalFlmsColors.current
     var showDatePicker by remember { mutableStateOf(false) }
+
+    val nameRule = resolvedUiFields["lead.customerName"] ?: UiFieldRule(visible = true, required = true, editable = true)
+    val mobileRule = resolvedUiFields["lead.mobile"] ?: UiFieldRule(visible = true, required = true, editable = true)
+    val dsaRule = resolvedUiFields["lead.dsaId"] ?: UiFieldRule(visible = true, required = false, editable = true)
+    val incorpRule = resolvedUiFields["lead.incorporationDate"] ?: UiFieldRule(visible = true, required = false, editable = true)
+
+    val entityOptions = remember(masterOptions) {
+        masterOptions
+            .filter { it.active && !it.archived && it.optionType.equals("ENTITY_TYPE", ignoreCase = true) && it.label.isNotBlank() }
+            .sortedBy { it.sortOrder }
+            .map { it.label }
+            .distinct()
+            .ifEmpty { listOf("Proprietorship", "Partnership", "Private Limited", "LLP", "Individual") }
+    }
+    val premisesOptions = remember(masterOptions) {
+        masterOptions
+            .filter { it.active && !it.archived && it.optionType.equals("PREMISES_TYPE", ignoreCase = true) && it.label.isNotBlank() }
+            .sortedBy { it.sortOrder }
+            .map { it.label }
+            .distinct()
+            .ifEmpty { listOf("Owned", "Rented", "Leased", "Co-working") }
+    }
+    val businessLocationOptions = remember(masterOptions) {
+        masterOptions
+            .filter {
+                it.active && !it.archived &&
+                    (it.optionType.equals("BUSINESS_LOCATION", ignoreCase = true) ||
+                        it.optionType.equals("BUSINESS_TYPE", ignoreCase = true)) &&
+                    it.label.isNotBlank()
+            }
+            .sortedBy { it.sortOrder }
+            .map { it.label }
+            .distinct()
+            .ifEmpty { listOf("Metro", "Urban", "Semi-Urban", "Rural") }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         FlmsCard(cornerRadius = 22.dp) {
@@ -92,60 +134,73 @@ fun AddLeadStep1Content(
             )
             Spacer(modifier = Modifier.height(16.dp))
 
-            FlmsLabeledTextField(
-                label = "Entity / person name",
-                value = state.customerName,
-                onValueChange = viewModel::updateCustomerName,
-                placeholder = "Name as per PAN",
-                testTag = "add_lead_customer_name",
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-
-            FlmsLabeledTextField(
-                label = "Mobile no.",
-                value = state.mobile,
-                onValueChange = viewModel::updateMobile,
-                placeholder = "10-digit mobile",
-                testTag = "add_lead_mobile",
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Phone,
-                    imeAction = ImeAction.Next
+            if (nameRule.visible) {
+                FlmsLabeledTextField(
+                    label = if (nameRule.required) "Entity / person name *" else "Entity / person name",
+                    value = state.customerName,
+                    onValueChange = viewModel::updateCustomerName,
+                    placeholder = "Name as per PAN",
+                    enabled = nameRule.editable,
+                    testTag = "add_lead_customer_name",
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
                 )
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-
-            val activeDsas = remember(dsaPartners) { dsaPartners.filter { it.active && it.dsaCode.isNotBlank() } }
-            if (activeDsas.isNotEmpty()) {
-                val options = listOf("Direct / None") + activeDsas.map { "${it.dsaCode} · ${it.name}" }
-                val matchedLabel = activeDsas.firstOrNull { it.dsaCode.equals(state.dsaId, ignoreCase = true) }
-                    ?.let { "${it.dsaCode} · ${it.name}" }.orEmpty()
-                FlmsDropdownField(
-                    label = "Select DSA partner (optional)",
-                    selectedValue = matchedLabel,
-                    placeholder = "Direct or pick active DSA",
-                    options = options,
-                    onOptionSelected = { selected ->
-                        if (selected == "Direct / None") {
-                            viewModel.updateDsaId("")
-                        } else {
-                            val code = selected.substringBefore(" · ").trim()
-                            viewModel.updateDsaId(code)
-                        }
-                    },
-                    testTag = "add_lead_dsa_picker"
-                )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(14.dp))
             }
 
-            FlmsLabeledTextField(
-                label = "DSA ID (optional)",
-                value = state.dsaId,
-                onValueChange = viewModel::updateDsaId,
-                placeholder = "Enter DSA ID (optional)",
-                testTag = "add_lead_dsa_id",
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
-            )
+            if (mobileRule.visible) {
+                FlmsLabeledTextField(
+                    label = if (mobileRule.required) "Mobile no. *" else "Mobile no.",
+                    value = state.mobile,
+                    onValueChange = viewModel::updateMobile,
+                    placeholder = "10-digit mobile",
+                    enabled = mobileRule.editable,
+                    testTag = "add_lead_mobile",
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Phone,
+                        imeAction = ImeAction.Next
+                    )
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+
+            if (dsaRule.visible) {
+                val activeDsas = remember(dsaPartners) {
+                    dsaPartners.filter { it.active && !it.archived && it.dsaCode.isNotBlank() }
+                }
+                if (activeDsas.isNotEmpty()) {
+                    val options = (if (dsaRule.required) emptyList() else listOf("Direct / None")) +
+                        activeDsas.map { "${it.dsaCode} · ${it.name}" }
+                    val matchedLabel = activeDsas.firstOrNull { it.dsaCode.equals(state.dsaId, ignoreCase = true) }
+                        ?.let { "${it.dsaCode} · ${it.name}" }.orEmpty()
+                    FlmsDropdownField(
+                        label = if (dsaRule.required) "Select DSA partner *" else "Select DSA partner (optional)",
+                        selectedValue = matchedLabel,
+                        placeholder = "Direct or pick active DSA",
+                        options = options,
+                        enabled = dsaRule.editable,
+                        onOptionSelected = { selected ->
+                            if (selected == "Direct / None") {
+                                viewModel.updateDsaId("")
+                            } else {
+                                val code = selected.substringBefore(" · ").trim()
+                                viewModel.updateDsaId(code)
+                            }
+                        },
+                        testTag = "add_lead_dsa_picker"
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                FlmsLabeledTextField(
+                    label = if (dsaRule.required) "DSA ID *" else "DSA ID (optional)",
+                    value = state.dsaId,
+                    onValueChange = viewModel::updateDsaId,
+                    placeholder = if (dsaRule.required) "Enter DSA ID" else "Enter DSA ID (optional)",
+                    enabled = dsaRule.editable,
+                    testTag = "add_lead_dsa_id",
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
+                )
+            }
         }
 
         FlmsCard(cornerRadius = 22.dp) {
@@ -163,32 +218,38 @@ fun AddLeadStep1Content(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 FlmsDropdownField(
-                    label = "Entity type",
+                    label = "Entity type *",
                     selectedValue = state.entityType,
                     placeholder = "Select",
-                    options = listOf("Proprietorship", "Partnership", "Private Limited", "LLP", "Individual"),
+                    options = entityOptions,
                     onOptionSelected = viewModel::updateEntityType,
                     modifier = Modifier.weight(1f),
                     testTag = "add_lead_entity_type"
                 )
 
-                FlmsLabeledTextField(
-                    label = "Incorporation date",
-                    value = state.incorporationDate,
-                    onValueChange = viewModel::updateIncorporationDate,
-                    placeholder = "dd-mm-yyyy",
-                    modifier = Modifier.weight(1f),
-                    testTag = "add_lead_incorp_date",
-                    trailingIcon = {
-                        IconButton(onClick = { showDatePicker = true }) {
-                            Icon(
-                                imageVector = Icons.Outlined.CalendarToday,
-                                contentDescription = "Pick incorporation date",
-                                modifier = Modifier.size(18.dp)
-                            )
+                if (incorpRule.visible) {
+                    FlmsLabeledTextField(
+                        label = if (incorpRule.required) "Incorporation date *" else "Incorporation date",
+                        value = state.incorporationDate,
+                        onValueChange = viewModel::updateIncorporationDate,
+                        placeholder = "dd-mm-yyyy",
+                        enabled = incorpRule.editable,
+                        modifier = Modifier.weight(1f),
+                        testTag = "add_lead_incorp_date",
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { if (incorpRule.editable) showDatePicker = true },
+                                enabled = incorpRule.editable
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CalendarToday,
+                                    contentDescription = "Pick incorporation date",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -198,20 +259,20 @@ fun AddLeadStep1Content(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 FlmsDropdownField(
-                    label = "Premises type",
+                    label = "Premises type *",
                     selectedValue = state.premisesType,
                     placeholder = "Select",
-                    options = listOf("Owned", "Rented", "Leased", "Co-working"),
+                    options = premisesOptions,
                     onOptionSelected = viewModel::updatePremisesType,
                     modifier = Modifier.weight(1f),
                     testTag = "add_lead_premises_type"
                 )
 
                 FlmsDropdownField(
-                    label = "Business location",
+                    label = "Business location *",
                     selectedValue = state.businessLocation,
                     placeholder = "Select",
-                    options = listOf("Metro", "Urban", "Semi-Urban", "Rural"),
+                    options = businessLocationOptions,
                     onOptionSelected = viewModel::updateBusinessLocation,
                     modifier = Modifier.weight(1f),
                     testTag = "add_lead_business_location"
@@ -252,12 +313,17 @@ fun AddLeadStep2Content(
     state: AddLeadFormState,
     branches: List<BranchConfig>,
     areas: List<AreaConfig>,
+    geoCountries: List<GeoCountry> = emptyList(),
+    geoStates: List<GeoState> = emptyList(),
+    geoDistricts: List<GeoDistrict> = emptyList(),
+    resolvedUiFields: Map<String, UiFieldRule> = emptyMap(),
     onBranchSelected: (BranchConfig) -> Unit,
     viewModel: AddLeadViewModel
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val semantic = LocalFlmsColors.current
+    val geoRule = resolvedUiFields["lead.geography"] ?: UiFieldRule(visible = true, required = true, editable = true)
 
     fun triggerLocationFetch() {
         viewModel.setFetchingLocation(true)
@@ -296,6 +362,52 @@ fun AddLeadStep2Content(
         )
     }
 
+    val activeCountries = remember(geoCountries) {
+        geoCountries.filter { it.active && !it.archived && it.name.isNotBlank() }
+    }
+    var selectedCountryName by remember(activeCountries) {
+        mutableStateOf(activeCountries.firstOrNull()?.name ?: "India")
+    }
+    val selectedCountryId = remember(activeCountries, selectedCountryName) {
+        activeCountries.firstOrNull { it.name == selectedCountryName }?.id
+    }
+
+    val activeGeoStates = remember(geoStates, selectedCountryId) {
+        geoStates.filter { st ->
+            st.active && !st.archived && st.name.isNotBlank() &&
+                (selectedCountryId == null || st.countryId.isBlank() || st.countryId == selectedCountryId)
+        }
+    }
+
+    val stateOptions = remember(activeGeoStates, stateDistrictMap) {
+        if (activeGeoStates.isNotEmpty()) {
+            (activeGeoStates.map { it.name } + stateDistrictMap.keys).distinct().sorted()
+        } else {
+            stateDistrictMap.keys.toList()
+        }
+    }
+
+    val selectedGeoState = remember(activeGeoStates, state.state) {
+        activeGeoStates.firstOrNull { it.name.equals(state.state, ignoreCase = true) }
+    }
+
+    val districtOptions = remember(geoDistricts, state.state, selectedGeoState, stateDistrictMap) {
+        val dynamicDistricts = geoDistricts
+            .filter { dist ->
+                dist.active && !dist.archived && dist.name.isNotBlank() &&
+                    (dist.stateName.equals(state.state, ignoreCase = true) ||
+                        (selectedGeoState != null && dist.stateId == selectedGeoState.id))
+            }
+            .map { it.name }
+            .distinct()
+            .sorted()
+        when {
+            dynamicDistricts.isNotEmpty() -> dynamicDistricts
+            stateDistrictMap[state.state] != null -> stateDistrictMap[state.state].orEmpty()
+            else -> listOf("Mumbai Suburban", "New Delhi", "Bengaluru Urban", "Other")
+        }
+    }
+
     FlmsCard(cornerRadius = 22.dp) {
         SectionHeader(
             icon = Icons.Outlined.Home,
@@ -311,13 +423,16 @@ fun AddLeadStep2Content(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val activeBranches = remember(branches) { branches.filter { it.active && !it.archived } }
+            val activeAreas = remember(areas) { areas.filter { it.active && !it.archived } }
+
             FlmsDropdownField(
-                label = "Branch",
+                label = "Branch *",
                 selectedValue = state.branchName,
-                placeholder = if (branches.isEmpty()) "Loading..." else "Select",
-                options = branches.map { it.name },
+                placeholder = if (activeBranches.isEmpty()) "Loading..." else "Select",
+                options = activeBranches.map { it.name },
                 onOptionSelected = { selectedName ->
-                    val branch = branches.firstOrNull { it.name == selectedName } ?: return@FlmsDropdownField
+                    val branch = activeBranches.firstOrNull { it.name == selectedName } ?: return@FlmsDropdownField
                     viewModel.updateBranch(branch.id, branch.name, branch.city, branch.state)
                     onBranchSelected(branch)
                 },
@@ -326,15 +441,15 @@ fun AddLeadStep2Content(
             )
 
             FlmsDropdownField(
-                label = "Area",
+                label = "Area *",
                 selectedValue = state.area,
-                placeholder = if (state.branchId.isBlank()) "Branch first" else if (areas.isEmpty()) "Loading..." else "Select",
-                options = areas.map { it.name },
+                placeholder = if (state.branchId.isBlank()) "Branch first" else if (activeAreas.isEmpty()) "Loading..." else "Select",
+                options = activeAreas.map { it.name },
                 onOptionSelected = { areaName ->
-                    val areaObj = areas.firstOrNull { it.name == areaName }
+                    val areaObj = activeAreas.firstOrNull { it.name == areaName }
                     viewModel.updateArea(areaName, areaObj?.pinCode.orEmpty())
                 },
-                enabled = state.branchId.isNotBlank() && areas.isNotEmpty(),
+                enabled = state.branchId.isNotBlank() && activeAreas.isNotEmpty(),
                 modifier = Modifier.weight(1f),
                 testTag = "add_lead_area"
             )
@@ -343,7 +458,7 @@ fun AddLeadStep2Content(
         Spacer(modifier = Modifier.height(14.dp))
 
         FlmsLabeledTextField(
-            label = "Address line",
+            label = "Address line *",
             value = state.addressLine,
             onValueChange = viewModel::updateAddressLine,
             placeholder = "House / shop no., street, landmark",
@@ -351,64 +466,86 @@ fun AddLeadStep2Content(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            FlmsLabeledTextField(
-                label = "PIN code",
-                value = state.pinCode,
-                onValueChange = viewModel::updatePinCode,
-                placeholder = "6 digits",
-                modifier = Modifier.weight(1f),
-                testTag = "add_lead_pincode",
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number,
-                    imeAction = ImeAction.Next
+        if (geoRule.visible) {
+            if (activeCountries.size > 1) {
+                Spacer(modifier = Modifier.height(14.dp))
+                FlmsDropdownField(
+                    label = if (geoRule.required) "Country *" else "Country",
+                    selectedValue = selectedCountryName,
+                    placeholder = "Select country",
+                    options = activeCountries.map { it.name },
+                    onOptionSelected = { countryName ->
+                        selectedCountryName = countryName
+                        viewModel.updateState("")
+                        viewModel.updateDistrict("")
+                    },
+                    enabled = geoRule.editable,
+                    testTag = "add_lead_country"
                 )
-            )
-            FlmsLabeledTextField(
-                label = "City",
-                value = state.city,
-                onValueChange = viewModel::updateCity,
-                placeholder = "City",
-                modifier = Modifier.weight(1f),
-                testTag = "add_lead_city",
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
-            )
-        }
+            }
 
-        Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-        val districtOptions = stateDistrictMap[state.state] ?: listOf("Mumbai Suburban", "New Delhi", "Bengaluru Urban", "Other")
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            FlmsDropdownField(
-                label = "State",
-                selectedValue = state.state,
-                placeholder = "Select",
-                options = stateDistrictMap.keys.toList(),
-                onOptionSelected = {
-                    viewModel.updateState(it)
-                    viewModel.updateDistrict("")
-                },
-                modifier = Modifier.weight(1f),
-                testTag = "add_lead_state"
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FlmsLabeledTextField(
+                    label = if (geoRule.required) "PIN code *" else "PIN code",
+                    value = state.pinCode,
+                    onValueChange = viewModel::updatePinCode,
+                    placeholder = "6 digits",
+                    enabled = geoRule.editable,
+                    modifier = Modifier.weight(1f),
+                    testTag = "add_lead_pincode",
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next
+                    )
+                )
+                FlmsLabeledTextField(
+                    label = if (geoRule.required) "City *" else "City",
+                    value = state.city,
+                    onValueChange = viewModel::updateCity,
+                    placeholder = "City",
+                    enabled = geoRule.editable,
+                    modifier = Modifier.weight(1f),
+                    testTag = "add_lead_city",
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+                )
+            }
 
-            FlmsDropdownField(
-                label = "District",
-                selectedValue = state.district,
-                placeholder = "Select",
-                options = districtOptions,
-                onOptionSelected = viewModel::updateDistrict,
-                modifier = Modifier.weight(1f),
-                testTag = "add_lead_district"
-            )
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FlmsDropdownField(
+                    label = if (geoRule.required) "State *" else "State",
+                    selectedValue = state.state,
+                    placeholder = "Select",
+                    options = stateOptions,
+                    enabled = geoRule.editable,
+                    onOptionSelected = {
+                        viewModel.updateState(it)
+                        viewModel.updateDistrict("")
+                    },
+                    modifier = Modifier.weight(1f),
+                    testTag = "add_lead_state"
+                )
+
+                FlmsDropdownField(
+                    label = if (geoRule.required) "District *" else "District",
+                    selectedValue = state.district,
+                    placeholder = "Select",
+                    options = districtOptions,
+                    enabled = geoRule.editable,
+                    onOptionSelected = viewModel::updateDistrict,
+                    modifier = Modifier.weight(1f),
+                    testTag = "add_lead_district"
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(18.dp))

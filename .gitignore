@@ -9,7 +9,7 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
-/build
+build/
 /captures
 .externalNativeBuild
 .cxx
@@ -17,4 +17,19 @@ local.properties
 .env
 debug.keystore
 *-debug.log
+.build-outputs
+node_modules
+dist
+_site
+*.apk
+*.aab
+audit-logs/
+secrets/
+*service-account*.json
+*credentials*.json
+*oauth-client*.json
+client_secret*.json
+*.pem
+*.p12
+
 

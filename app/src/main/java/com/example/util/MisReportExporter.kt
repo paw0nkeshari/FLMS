@@ -134,7 +134,7 @@ object MisReportExporter {
             val totalDisbursed = leads.sumOf { it.disbursedAmount ?: 0L }
             val approvedCount = leads.count {
                 val st = LeadStatus.fromCode(it.status)
-                st == LeadStatus.APPROVED || st == LeadStatus.DISBURSED
+                st == LeadStatus.APPROVED || it.isDisbursed
             }
 
             fun drawPageHeader(canvas: Canvas, pageNum: Int) {

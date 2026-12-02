@@ -1,5 +1,20 @@
+/*
+ * File: admin-app.js
+ * Application: FLMS Admin Control Panel
+ * Module: Application Bootstrap, Auth Lifecycle, Real-Time Firestore Streams & Session Control
+ * Purpose: Initializes shared Firebase project/database (gen-lang-client-0724026716 /
+ *          ai-studio-android-flms-46aafe4a-4512-4aa5-a783-eaff5742c270), authenticates strictly
+ *          via FLMS Login ID + Password (no Google Sign-In/OTP), enforces mandatory first-login
+ *          temporary password rotation & expiry checks, streams live collections (excluding Attendance),
+ *          and enforces 5-minute centralized inactivity auto sign-out + mobile keyboard scroll support.
+ */
+
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import {
+  getAuth,
+  signOut,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import {
   initializeFirestore,
   enableIndexedDbPersistence,
@@ -16,36 +31,46 @@ import {
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
-import { ensureDefaultPermissionsSeeded, normalizeInviteId } from "./permissions.js";
+import {
+  FLMS_CONFIG,
+  esc,
+  normalizeLeadStatus,
+  formatFirebaseError
+} from "../../shared/flms-config.js";
+import { createInactivityController } from "../../shared/flms-session.js";
+import {
+  signInWithLoginIdPassword,
+  evaluateForcedPasswordState,
+  completeForcedPasswordChange,
+  submitPasswordResetRequest,
+  rememberPairedLoginId
+} from "../../shared/flms-auth.js";
+import { ensureDefaultPermissionsSeeded } from "./permissions.js";
 import {
   can,
   renderMasterDashboard,
   renderEmployeesModule,
   renderRolesModule,
   renderPermissionsModule,
-  renderBranchesModule,
   renderLeadsAdminModule,
   renderKycModule,
   renderReportsModule,
-  renderAuditModule,
-  renderSettingsModule
+  renderAuditModule
 } from "./admin-modules.js";
+import {
+  renderProductsModule,
+  renderBranchesModule,
+  renderSettingsModule,
+  renderAdminProfileModule
+} from "./admin-config-modules.js";
+import {
+  renderGeographyModule,
+  renderTasksAdminModule
+} from "./admin-geo-tasks.js";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyA53tf3fw9QWhHvEiS5BKF6NBjEVHMsiEU",
-  authDomain: "gen-lang-client-0724026716.firebaseapp.com",
-  projectId: "gen-lang-client-0724026716",
-  storageBucket: "gen-lang-client-0724026716.firebasestorage.app",
-  messagingSenderId: "199823668859",
-  appId: "1:199823668859:android:dda90651c15bbe0eb054de"
-};
-const DATABASE_ID = "ai-studio-android-flms-46aafe4a-4512-4aa5-a783-eaff5742c270";
-
-const app = initializeApp(firebaseConfig);
+const app = initializeApp(FLMS_CONFIG.firebaseConfig);
 const auth = getAuth(app);
-const db = initializeFirestore(app, {}, DATABASE_ID);
-const provider = new GoogleAuthProvider();
-provider.setCustomParameters({ prompt: "select_account" });
+const db = initializeFirestore(app, {}, FLMS_CONFIG.databaseId);
 
 let persistenceEnabled = false;
 const persistenceReady = enableIndexedDbPersistence(db)
@@ -60,7 +85,7 @@ const toast = (msg) => {
   el.textContent = msg;
   el.style.display = "block";
   clearTimeout(el._t);
-  el._t = setTimeout(() => { el.style.display = "none"; }, 3400);
+  el._t = setTimeout(() => { el.style.display = "none"; }, 3600);
 };
 
 let modalCleanup = null;
@@ -90,6 +115,18 @@ $("adminModalBackdrop")?.addEventListener("click", (e) => {
   if (e.target === $("adminModalBackdrop")) closeModal();
 });
 
+// Mobile keyboard overlap guard: smoothly scroll focused inputs inside forms/modals into view
+document.addEventListener("focusin", (e) => {
+  const target = e.target;
+  if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA")) {
+    setTimeout(() => {
+      try {
+        target.scrollIntoView({ block: "center", behavior: "smooth" });
+      } catch (_) {}
+    }, 220);
+  }
+});
+
 const state = {
   user: null,
   profile: null,
@@ -98,29 +135,44 @@ const state = {
   actorName: "Admin",
   section: "dashboard",
   permTab: "role_matrix",
+  settingsTab: "policies",
   reportTab: "employee",
+  geoTab: "countries",
   selectedPermRole: "RM",
   selectedPermUid: "",
   selectedBranchId: "",
+  selectedBranchPermId: "",
+  fieldCfgScopeType: "ROLE",
+  fieldCfgTargetId: "RM",
   selectedLeadIds: new Set(),
   filters: {},
   leads: [],
   users: [],
-  invites: [],
+  adminsMap: {},
   branches: [],
   areas: [],
+  geoCountries: [],
+  geoStates: [],
+  geoDistricts: [],
   products: [],
   dsas: [],
-  attendance: [],
+  masterOptions: [],
+  tasks: [],
   visits: [],
   roles: [],
   catalogMap: {},
   rolePermissions: {},
+  branchPermissions: {},
   allUserPermissions: {},
+  uiFieldConfigs: {},
   myOverrides: {},
   auditLogs: [],
+  enterpriseAuditLogs: [],
   authEvents: [],
+  passwordResetRequests: [],
   systemSettings: null,
+  mediaRetentionSettings: null,
+  mediaCleanupRuns: [],
   unsubs: [],
   areaUnsub: null,
   setSection(sec) {
@@ -144,6 +196,76 @@ function clearStreams() {
   }
 }
 
+function clearSensitiveMemory() {
+  state.leads = [];
+  state.users = [];
+  state.adminsMap = {};
+  state.branches = [];
+  state.areas = [];
+  state.geoCountries = [];
+  state.geoStates = [];
+  state.geoDistricts = [];
+  state.products = [];
+  state.dsas = [];
+  state.masterOptions = [];
+  state.tasks = [];
+  state.visits = [];
+  state.uiFieldConfigs = {};
+  state.auditLogs = [];
+  state.enterpriseAuditLogs = [];
+  state.authEvents = [];
+  state.passwordResetRequests = [];
+  state.selectedLeadIds.clear();
+}
+
+// 5-Minute Centralized Inactivity Timeout Controller
+let sessionTicker = null;
+const sessionCtrl = createInactivityController({
+  portalName: "ADMIN_PANEL",
+  onWarning: (secs) => {
+    $("sessionWarnSeconds").textContent = String(secs);
+    $("sessionWarningBackdrop")?.classList.add("open");
+  },
+  onHideWarning: () => {
+    $("sessionWarningBackdrop")?.classList.remove("open");
+  },
+  onTimeout: async () => {
+    $("sessionWarningBackdrop")?.classList.remove("open");
+    $("forcePwBackdrop")?.classList.remove("open");
+    clearStreams();
+    clearSensitiveMemory();
+    closeModal();
+    if (auth.currentUser) {
+      await logAuthEvent(auth.currentUser.uid, auth.currentUser.email, "SESSION_TIMEOUT", "Auto signed out after 5 minutes of inactivity");
+      await signOut(auth).catch(() => {});
+    }
+    const info = $("authInfo");
+    if (info) {
+      info.textContent = "Signed out automatically after 5 minutes of inactivity to protect enterprise lending data.";
+      info.classList.remove("hidden");
+    }
+  }
+});
+
+function startIdlePillUpdater() {
+  clearInterval(sessionTicker);
+  sessionTicker = setInterval(() => {
+    const pill = $("sessionCountdownPill");
+    if (!pill || !state.user) return;
+    const remSec = Math.ceil(sessionCtrl.getRemainingMs() / 1000);
+    const m = Math.floor(remSec / 60);
+    const s = String(remSec % 60).padStart(2, "0");
+    pill.textContent = `Idle: ${m}:${s}`;
+    pill.classList.toggle("warn", remSec <= 60);
+  }, 1000);
+}
+
+$("btnSessionExtend")?.addEventListener("click", () => sessionCtrl.extendSession());
+$("btnSessionSignOutNow")?.addEventListener("click", () => {
+  sessionCtrl.stop();
+  signOut(auth);
+});
+
 function updateConnPill() {
   const pill = $("connStatusPill");
   if (!pill) return;
@@ -161,26 +283,176 @@ window.addEventListener("offline", updateConnPill);
 $("btnMobileMenu")?.addEventListener("click", () => {
   $("sidebarNav")?.classList.toggle("mobile-open");
 });
+$("btnToggleSidebar")?.addEventListener("click", () => {
+  $("sidebarNav")?.classList.toggle("collapsed");
+  document.body.classList.toggle("sidebar-collapsed");
+});
 
 document.querySelectorAll(".nav-item").forEach((btn) => {
   btn.addEventListener("click", () => state.setSection(btn.dataset.section));
 });
+$("btnTopProfile")?.addEventListener("click", () => state.setSection("profile"));
 
-$("btnGoogleSignIn")?.addEventListener("click", async () => {
+// Password visibility & Login handlers (Login ID + Password Only)
+$("btnToggleAdminPw")?.addEventListener("click", () => {
+  const inp = $("adminLoginPassword");
+  if (!inp) return;
+  inp.type = inp.type === "password" ? "text" : "password";
+  $("btnToggleAdminPw").textContent = inp.type === "password" ? "Show" : "Hide";
+});
+
+$("adminPasswordLoginForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
   $("authError")?.classList.add("hidden");
+  $("authInfo")?.classList.add("hidden");
+  const btn = $("btnAdminPasswordSignIn");
+  const idVal = $("adminLoginIdentifier").value.trim();
+  const pwVal = $("adminLoginPassword").value;
+  btn.disabled = true;
+  btn.textContent = "Signing in...";
   try {
-    await signInWithPopup(auth, provider);
-  } catch (e) {
-    if (e.code === "auth/unauthorized-domain") {
-      $("authError").innerHTML = `Domain <code>${window.location.hostname}</code> is not authorized in Firebase Console &gt; Authentication &gt; Settings &gt; Authorized Domains.`;
-    } else {
-      $("authError").textContent = e.message || "Google Sign-In failed.";
-    }
+    await signInWithLoginIdPassword({ auth, identifier: idVal, password: pwVal });
+  } catch (err) {
+    $("authError").textContent = err.message || "Invalid Login ID or password.";
+    $("authError")?.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Sign In";
+  }
+});
+
+// Forgot Password Request Handler -> submits ticket to /password_reset_requests
+$("btnForgotAdminPw")?.addEventListener("click", async () => {
+  $("authError")?.classList.add("hidden");
+  $("authInfo")?.classList.add("hidden");
+  const loginId = $("adminLoginIdentifier").value.trim();
+  if (!loginId) {
+    $("authError").textContent = "Enter your FLMS Login ID above before requesting a password reset.";
+    $("authError")?.classList.remove("hidden");
+    return;
+  }
+  try {
+    await submitPasswordResetRequest({
+      db,
+      loginId,
+      contactNote: "Requested admin password reset from Admin Control Panel login screen",
+      portal: "ADMIN_PANEL"
+    });
+    $("authInfo").textContent = `Password reset request logged for "${loginId}". Contact the Primary Owner Admin to issue a new temporary password via Firebase Console.`;
+    $("authInfo")?.classList.remove("hidden");
+  } catch (err) {
+    $("authError").textContent = formatFirebaseError(err, err.message);
     $("authError")?.classList.remove("hidden");
   }
 });
 
-$("btnSignOut")?.addEventListener("click", () => signOut(auth));
+$("btnSignOut")?.addEventListener("click", async () => {
+  sessionCtrl.stop();
+  clearInterval(sessionTicker);
+  clearStreams();
+  clearSensitiveMemory();
+  await signOut(auth);
+});
+
+// Mandatory First-Login Forced Password Rotation Modal Handlers
+$("btnAdminForceSignOut")?.addEventListener("click", async () => {
+  $("forcePwBackdrop")?.classList.remove("open");
+  sessionCtrl.stop();
+  clearStreams();
+  clearSensitiveMemory();
+  await signOut(auth);
+});
+
+$("btnAdminForceSave")?.addEventListener("click", async () => {
+  const errEl = $("adminForcePwErr");
+  const btn = $("btnAdminForceSave");
+  errEl?.classList.add("hidden");
+  btn.disabled = true;
+  btn.textContent = "Updating...";
+  try {
+    await completeForcedPasswordChange({
+      auth,
+      db,
+      currentTempPassword: $("adminForceOldPw").value,
+      newPassword: $("adminForceNewPw1").value,
+      confirmPassword: $("adminForceNewPw2").value
+    });
+    if (state.profile) {
+      state.profile.mustChangePassword = false;
+      state.profile.tempPasswordUsed = true;
+    }
+    $("adminForceOldPw").value = "";
+    $("adminForceNewPw1").value = "";
+    $("adminForceNewPw2").value = "";
+    $("forcePwBackdrop")?.classList.remove("open");
+    toast("Password updated securely. Welcome to FLMS Admin Control Panel.");
+    startAdminStreams();
+    renderCurrentSection();
+  } catch (err) {
+    errEl.textContent = err.message || "Unable to update temporary password.";
+    errEl?.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Update Password & Continue";
+  }
+});
+
+// Topbar Global Search & Alerts Popover
+$("globalAdminSearch")?.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const q = e.target.value.trim().toLowerCase();
+  if (!q) return;
+  const hitLead = state.leads.find((l) => (l.leadNumber || "").toLowerCase().includes(q) || (l.customerName || "").toLowerCase().includes(q));
+  const hitEmp = state.users.find((u) => (u.name || "").toLowerCase().includes(q) || (u.employeeId || "").toLowerCase().includes(q));
+  const hitTask = state.tasks.find((t) => (t.title || "").toLowerCase().includes(q) || (t.ownerName || "").toLowerCase().includes(q));
+  const hitBr = state.branches.find((b) => (b.name || "").toLowerCase().includes(q) || (b.code || "").toLowerCase().includes(q));
+  if (hitLead) {
+    state.filters.leadSearch = q;
+    state.setSection("leads");
+  } else if (hitEmp) {
+    state.filters.empSearch = q;
+    state.setSection("employees");
+  } else if (hitTask) {
+    state.filters.taskSearch = q;
+    state.setSection("tasks");
+  } else if (hitBr) {
+    state.filters.brSearch = q;
+    state.setSection("branches");
+  } else {
+    state.filters.prodSearch = q;
+    state.setSection("products");
+  }
+});
+
+$("btnAdminAlerts")?.addEventListener("click", () => {
+  const pendingLeads = state.leads.filter((l) => normalizeLeadStatus(l.status) === "PENDING");
+  const pendingResets = state.passwordResetRequests.filter((r) => r.status === "PENDING");
+  const nowMs = Date.now();
+  const overdueLeads = state.leads.filter((l) => {
+    const fMs = l.nextFollowUpAt?.seconds ? l.nextFollowUpAt.seconds * 1000 : 0;
+    return fMs > 0 && fMs < nowMs && !["APPROVED", "REJECTED"].includes(normalizeLeadStatus(l.status));
+  });
+  const overdueTasks = state.tasks.filter((t) => {
+    const dMs = t.dueAt?.seconds ? t.dueAt.seconds * 1000 : 0;
+    return dMs > 0 && dMs < nowMs && (t.status || (t.completed ? "COMPLETED" : "OPEN")) !== "COMPLETED";
+  });
+  openModal(
+    "Governance & Operational Alerts",
+    `
+    <div style="display:flex;flex-direction:column;gap:10px;">
+      <div class="info-banner" style="margin-top:0;">
+        <strong>${pendingLeads.length}</strong> lead(s) in Pending Lead review queue.
+      </div>
+      <div class="${overdueLeads.length ? "warn-banner" : "info-banner"}" style="margin-top:0;">
+        <strong>${overdueLeads.length}</strong> lead(s) with overdue follow-ups · <strong>${overdueTasks.length}</strong> overdue task(s).
+      </div>
+      <div class="${pendingResets.length ? "warn-banner" : "info-banner"}" style="margin-top:0;">
+        <strong>${pendingResets.length}</strong> pending Password Reset Request(s) in Audit &amp; Security queue.
+      </div>
+    </div>
+    `
+  );
+});
 
 function subscribeAreas(branchId) {
   if (state.areaUnsub) {
@@ -214,8 +486,12 @@ async function logAuthEvent(uid, email, outcome, details) {
 
 onAuthStateChanged(auth, async (user) => {
   clearStreams();
+  sessionCtrl.stop();
+  clearInterval(sessionTicker);
+  $("forcePwBackdrop")?.classList.remove("open");
   state.user = user;
   if (!user) {
+    clearSensitiveMemory();
     $("loginShell").classList.remove("hidden");
     $("adminShell").classList.add("hidden");
     return;
@@ -224,55 +500,23 @@ onAuthStateChanged(auth, async (user) => {
   await persistenceReady;
 
   const userRef = doc(db, "users", user.uid);
-  let userSnap = await getDoc(userRef).catch(() => null);
-  let profile = userSnap?.exists() ? userSnap.data() : null;
+  const userSnap = await getDoc(userRef).catch(() => null);
+  const profile = userSnap?.exists() ? userSnap.data() : null;
 
-  // Claim pre-provisioned invite if new user
-  if (!profile && user.email) {
-    const inviteId = normalizeInviteId(user.email);
-    const invRef = doc(db, "employee_invites", inviteId);
-    const invSnap = await getDoc(invRef).catch(() => null);
-    if (invSnap && invSnap.exists() && invSnap.data().status === "INVITED") {
-      const inv = invSnap.data();
-      profile = {
-        userId: user.uid,
-        employeeId: inv.employeeId,
-        name: inv.name || user.displayName || user.email.split("@")[0],
-        email: user.email.toLowerCase(),
-        mobile: inv.mobile || "9876543210",
-        role: inv.role || "RM",
-        designation: inv.designation || "Field Officer",
-        branchId: inv.branchId || "br_mumbai_west",
-        branchName: inv.branchName || "Mumbai West",
-        area: inv.area || "",
-        reportsTo: inv.reportsTo || "Branch Manager",
-        reportsToUid: inv.reportsToUid || "",
-        status: "ACTIVE",
-        joiningDate: inv.joiningDate || "",
-        monthlyTarget: inv.monthlyTarget || 20,
-        monthlyVolumeTarget: inv.monthlyVolumeTarget || 5000000,
-        biometricEnabled: false,
-        notificationsEnabled: true,
-        darkThemeEnabled: false,
-        invitedBy: inv.invitedBy || "",
-        inviteId,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      };
-      await setDoc(userRef, profile).catch(() => {});
-      await updateDoc(invRef, {
-        status: "CLAIMED",
-        claimedByUid: user.uid,
-        claimedAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      }).catch(() => {});
-    }
+  // Enforce deactivated or archived lock immediately
+  if (profile && (profile.status === "INACTIVE" || profile.status === "ARCHIVED" || profile.archived === true)) {
+    await logAuthEvent(user.uid, user.email, "DENIED", `Disabled/archived account (${profile.status}) blocked at Admin Panel`);
+    $("authError").textContent = "Your account has been deactivated or archived by an Administrator. Access denied.";
+    $("authError").classList.remove("hidden");
+    await signOut(auth);
+    return;
   }
 
-  // Enforce deactivated user lock immediately
-  if (profile && profile.status === "INACTIVE") {
-    await logAuthEvent(user.uid, user.email, "DENIED", "Deactivated account blocked at Admin Panel");
-    $("authError").textContent = "Your account has been deactivated by an Administrator. Access denied.";
+  // Enforce temporary password expiry check before allowing dashboard entry
+  const pwState = evaluateForcedPasswordState(profile);
+  if (pwState.mustChange && pwState.expired) {
+    await logAuthEvent(user.uid, user.email, "TEMP_PASSWORD_EXPIRED", "Expired single-use temporary password blocked at Admin Panel");
+    $("authError").textContent = "Your temporary password has expired (24-hour validity elapsed). Request an Admin password reset or new temporary credential.";
     $("authError").classList.remove("hidden");
     await signOut(auth);
     return;
@@ -291,11 +535,11 @@ onAuthStateChanged(auth, async (user) => {
   const isAdminDoc = Boolean(adminDocSnap?.exists());
   const role = profile?.role || (isAdminDoc || portalProbeOk ? "ADMIN" : "RM");
   const isAdmin = isAdminDoc || role === "ADMIN" || (portalProbeOk && !profile);
-  const portalEligible = isAdmin || ["BM", "CPA", "COO", "CEO", "ADMIN"].includes(role);
+  const portalEligible = isAdmin || FLMS_CONFIG.portalEligibleRoles.includes(role);
 
   if (!portalEligible) {
     await logAuthEvent(user.uid, user.email, "DENIED", `Unauthorized role (${role}) attempted Admin Panel access`);
-    $("authError").textContent = `Access Denied for ${user.email} (Role: ${role}). Only Admin, CEO, COO, BM, or CPA accounts may access the Control Panel.`;
+    $("authError").textContent = `Access Denied for ${profile?.loginId || user.email} (Role: ${role}). Only Admin, CEO, COO, BM, or CPA accounts may access the Control Panel.`;
     $("authError").classList.remove("hidden");
     await signOut(auth);
     return;
@@ -304,7 +548,14 @@ onAuthStateChanged(auth, async (user) => {
   state.profile = profile;
   state.role = role;
   state.isAdmin = isAdmin;
-  state.actorName = profile?.name || user.displayName || user.email || "Administrator";
+  state.actorName = profile?.name || user.displayName || profile?.loginId || "Administrator";
+
+  if (profile?.loginId && user.email) {
+    rememberPairedLoginId(profile.loginId, user.email);
+  }
+  if (profile) {
+    updateDoc(userRef, { lastLoginAt: serverTimestamp(), updatedAt: serverTimestamp() }).catch(() => {});
+  }
 
   if (isAdmin) {
     await ensureDefaultPermissionsSeeded(db, state.actorName, user.uid);
@@ -316,12 +567,21 @@ onAuthStateChanged(auth, async (user) => {
   $("adminUserPill").textContent = `${state.actorName} · ${role}`;
   updateConnPill();
 
+  sessionCtrl.start();
+  startIdlePillUpdater();
+
+  // Block dashboard access if first-login temporary password must still be rotated
+  if (pwState.mustChange) {
+    $("forcePwBackdrop")?.classList.add("open");
+    return;
+  }
+
   startAdminStreams();
   renderCurrentSection();
 });
 
 function startAdminStreams() {
-  const isGlobal = state.isAdmin || ["COO", "CEO", "ADMIN"].includes(state.role);
+  const isGlobal = state.isAdmin || FLMS_CONFIG.globalScopeRoles.includes(state.role);
   const branchId = state.profile?.branchId || "br_mumbai_west";
   const branchName = state.profile?.branchName || "Mumbai West";
 
@@ -330,7 +590,7 @@ function startAdminStreams() {
     onSnapshot(leadsQ, (snap) => {
       state.leads = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
       updateSidebarCounts();
-      renderCurrentSection();
+      if (["dashboard", "leads", "kyc", "reports", "products", "branches", "employees"].includes(state.section)) renderCurrentSection();
     }, (err) => console.warn("Leads stream:", err.message))
   );
 
@@ -339,7 +599,7 @@ function startAdminStreams() {
     onSnapshot(usersQ, (snap) => {
       state.users = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
       updateSidebarCounts();
-      renderCurrentSection();
+      if (["dashboard", "employees", "permissions", "branches", "tasks", "reports"].includes(state.section)) renderCurrentSection();
     })
   );
 
@@ -350,29 +610,56 @@ function startAdminStreams() {
         state.selectedBranchId = state.branches[0].id;
         subscribeAreas(state.selectedBranchId);
       }
-      renderCurrentSection();
+      if (["dashboard", "branches", "geography", "permissions", "settings", "employees", "tasks"].includes(state.section)) renderCurrentSection();
+    })
+  );
+
+  state.unsubs.push(
+    onSnapshot(collection(db, "geo_countries"), (snap) => {
+      state.geoCountries = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (state.section === "geography") renderCurrentSection();
+    })
+  );
+  state.unsubs.push(
+    onSnapshot(collection(db, "geo_states"), (snap) => {
+      state.geoStates = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (state.section === "geography") renderCurrentSection();
+    })
+  );
+  state.unsubs.push(
+    onSnapshot(collection(db, "geo_districts"), (snap) => {
+      state.geoDistricts = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (state.section === "geography") renderCurrentSection();
+    })
+  );
+
+  const tasksQ = isGlobal ? collection(db, "tasks") : query(collection(db, "tasks"), where("branchId", "==", branchId));
+  state.unsubs.push(
+    onSnapshot(tasksQ, (snap) => {
+      state.tasks = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      updateSidebarCounts();
+      if (["dashboard", "tasks", "reports"].includes(state.section)) renderCurrentSection();
     })
   );
 
   state.unsubs.push(
     onSnapshot(collection(db, "loan_catalog"), (snap) => {
       state.products = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      if (state.section === "settings") renderCurrentSection();
+      if (["dashboard", "products", "settings"].includes(state.section)) renderCurrentSection();
     })
   );
 
   state.unsubs.push(
     onSnapshot(collection(db, "dsa_partners"), (snap) => {
       state.dsas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      if (state.section === "settings") renderCurrentSection();
+      if (["dashboard", "settings", "branches"].includes(state.section)) renderCurrentSection();
     })
   );
 
-  const attQ = isGlobal ? collection(db, "attendance") : query(collection(db, "attendance"), where("branchId", "==", branchId));
   state.unsubs.push(
-    onSnapshot(attQ, (snap) => {
-      state.attendance = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      if (state.section === "reports") renderCurrentSection();
+    onSnapshot(collection(db, "master_options"), (snap) => {
+      state.masterOptions = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+      if (["settings", "employees"].includes(state.section)) renderCurrentSection();
     })
   );
 
@@ -387,7 +674,7 @@ function startAdminStreams() {
   state.unsubs.push(
     onSnapshot(collection(db, "roles"), (snap) => {
       state.roles = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      if (state.section === "roles") renderCurrentSection();
+      if (state.section === "permissions") renderCurrentSection();
     })
   );
 
@@ -410,6 +697,24 @@ function startAdminStreams() {
   );
 
   state.unsubs.push(
+    onSnapshot(collection(db, "branch_permissions"), (snap) => {
+      const m = {};
+      snap.docs.forEach((d) => { m[d.id] = d.data(); });
+      state.branchPermissions = m;
+      if (state.section === "permissions") renderCurrentSection();
+    })
+  );
+
+  state.unsubs.push(
+    onSnapshot(collection(db, "ui_field_configs"), (snap) => {
+      const m = {};
+      snap.docs.forEach((d) => { m[d.id] = d.data(); });
+      state.uiFieldConfigs = m;
+      if (state.section === "permissions") renderCurrentSection();
+    })
+  );
+
+  state.unsubs.push(
     onSnapshot(doc(db, "user_permissions", state.user.uid), (snap) => {
       state.myOverrides = snap.exists() ? snap.data().overrides || {} : {};
       updateSidebarVisibility();
@@ -424,7 +729,22 @@ function startAdminStreams() {
     })
   );
 
+  state.unsubs.push(
+    onSnapshot(doc(db, "system_settings", "media_retention"), (snap) => {
+      state.mediaRetentionSettings = snap.exists() ? snap.data() : null;
+      if (state.section === "settings") renderCurrentSection();
+    })
+  );
+
   if (state.isAdmin) {
+    state.unsubs.push(
+      onSnapshot(collection(db, "admins"), (snap) => {
+        const m = {};
+        snap.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; });
+        state.adminsMap = m;
+        if (["employees", "profile"].includes(state.section)) renderCurrentSection();
+      })
+    );
     state.unsubs.push(
       onSnapshot(collection(db, "user_permissions"), (snap) => {
         const m = {};
@@ -434,9 +754,9 @@ function startAdminStreams() {
       })
     );
     state.unsubs.push(
-      onSnapshot(collection(db, "employee_invites"), (snap) => {
-        state.invites = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        if (state.section === "employees") renderCurrentSection();
+      onSnapshot(query(collection(db, "password_reset_requests"), orderBy("createdAt", "desc"), limit(100)), (snap) => {
+        state.passwordResetRequests = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        if (["dashboard", "audit"].includes(state.section)) renderCurrentSection();
       })
     );
   }
@@ -449,9 +769,21 @@ function startAdminStreams() {
       })
     );
     state.unsubs.push(
+      onSnapshot(query(collection(db, "AuditLog"), orderBy("timestamp", "desc"), limit(150)), (snap) => {
+        state.enterpriseAuditLogs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        if (state.section === "audit") renderCurrentSection();
+      })
+    );
+    state.unsubs.push(
       onSnapshot(query(collection(db, "auth_events"), orderBy("createdAt", "desc"), limit(100)), (snap) => {
         state.authEvents = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         if (state.section === "audit") renderCurrentSection();
+      })
+    );
+    state.unsubs.push(
+      onSnapshot(query(collection(db, "media_cleanup_runs"), orderBy("startedAt", "desc"), limit(50)), (snap) => {
+        state.mediaCleanupRuns = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        if (["settings", "audit"].includes(state.section)) renderCurrentSection();
       })
     );
   }
@@ -459,8 +791,11 @@ function startAdminStreams() {
 
 function updateSidebarCounts() {
   if ($("navLeadsCount")) $("navLeadsCount").textContent = state.leads.length;
-  if ($("navEmpCount")) $("navEmpCount").textContent = state.users.length;
-  if ($("navKycCount")) $("navKycCount").textContent = state.leads.filter((l) => ["DOCUMENTS", "UNDERWRITING"].includes(l.status)).length;
+  if ($("navEmpCount")) $("navEmpCount").textContent = state.users.filter((u) => !u.archived).length;
+  if ($("navTasksCount")) $("navTasksCount").textContent = state.tasks.filter((t) => (t.status || (t.completed ? "COMPLETED" : "OPEN")) !== "COMPLETED").length;
+  const kycCnt = state.leads.filter((l) => normalizeLeadStatus(l.status) === "PENDING").length;
+  if ($("navKycCount")) $("navKycCount").textContent = kycCnt;
+  if ($("adminAlertsCount")) $("adminAlertsCount").textContent = kycCnt;
 }
 
 function updateSidebarVisibility() {
@@ -473,23 +808,28 @@ function updateSidebarVisibility() {
 }
 
 const SECTION_TITLES = {
-  dashboard: "Master Executive Dashboard",
-  employees: "Employee Management & Lifecycle",
-  roles: "Role Hierarchy Management",
-  permissions: "Centralized Permission Control Center",
-  branches: "Branch & Area Management",
-  leads: "Lead Management Administration",
-  kyc: "KYC & Compliance Desk",
-  reports: "Reports & MIS Analytics",
-  audit: "Audit & Security Center",
-  settings: "System & Product Settings"
+  dashboard: "1. Overview",
+  employees: "2. Employee Management",
+  permissions: "3. Roles & Permissions",
+  branches: "4. Branch Management",
+  geography: "5. Geographic Management",
+  products: "6. Product Management",
+  leads: "7. Lead Administration",
+  kyc: "8. KYC Management",
+  tasks: "9. Task Management",
+  reports: "10. Reports & Analytics",
+  audit: "11. Audit & Security",
+  settings: "12. System Configuration",
+  profile: "13. Admin Profile"
 };
 
 function renderCurrentSection() {
   if (!state.user) return;
   const container = $("adminMainContent");
   if (!container) return;
-  $("topbarSectionTitle").textContent = SECTION_TITLES[state.section] || "Admin Control Panel";
+  const title = SECTION_TITLES[state.section] || "Admin Control Panel";
+  $("topbarSectionTitle").textContent = title;
+  if ($("topbarBreadcrumb")) $("topbarBreadcrumb").textContent = `FLMS Admin / ${title}`;
   updateSidebarVisibility();
 
   switch (state.section) {
@@ -500,13 +840,27 @@ function renderCurrentSection() {
       renderEmployeesModule(container, state, db, toast, openModal);
       break;
     case "roles":
-      renderRolesModule(container, state);
+      state.permTab = "role_hierarchy";
+      renderPermissionsModule(container, state, db, toast, openModal);
       break;
     case "permissions":
       renderPermissionsModule(container, state, db, toast, openModal);
       break;
     case "branches":
-      renderBranchesModule(container, state, db, toast);
+      renderBranchesModule(container, state, db, toast, openModal);
+      break;
+    case "geography":
+      renderGeographyModule(
+        container,
+        state,
+        db,
+        toast,
+        openModal,
+        state.isAdmin || can(state, "geo.manage", "edit").allowed
+      );
+      break;
+    case "products":
+      renderProductsModule(container, state, db, toast, openModal);
       break;
     case "leads":
       renderLeadsAdminModule(container, state, db, toast, openModal);
@@ -514,14 +868,28 @@ function renderCurrentSection() {
     case "kyc":
       renderKycModule(container, state, db, toast, openModal);
       break;
+    case "tasks":
+      renderTasksAdminModule(
+        container,
+        state,
+        db,
+        toast,
+        openModal,
+        state.isAdmin || can(state, "tasks.assign", "edit").allowed,
+        state.isAdmin || can(state, "tasks.manage", "edit").allowed
+      );
+      break;
     case "reports":
       renderReportsModule(container, state, db, toast);
       break;
     case "audit":
-      renderAuditModule(container, state);
+      renderAuditModule(container, state, db, toast);
       break;
     case "settings":
-      renderSettingsModule(container, state, db, toast);
+      renderSettingsModule(container, state, db, toast, openModal);
+      break;
+    case "profile":
+      renderAdminProfileModule(container, state, auth, db, toast, openModal);
       break;
     default:
       renderMasterDashboard(container, state);

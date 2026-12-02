@@ -38,7 +38,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AreaConfig
 import com.example.data.model.BranchConfig
 import com.example.data.model.DsaPartner
+import com.example.data.model.GeoCountry
+import com.example.data.model.GeoDistrict
+import com.example.data.model.GeoState
 import com.example.data.model.LoanCatalogItem
+import com.example.data.model.MasterOption
+import com.example.data.model.UiFieldRule
 import com.example.data.repository.LeadSaveOutcome
 import com.example.ui.components.FlmsBackButton
 import com.example.ui.components.FlmsHeaderContainer
@@ -54,6 +59,11 @@ fun AddLeadFlowScreen(
     areas: List<AreaConfig>,
     loanCatalog: List<LoanCatalogItem>,
     dsaPartners: List<DsaPartner> = emptyList(),
+    geoCountries: List<GeoCountry> = emptyList(),
+    geoStates: List<GeoState> = emptyList(),
+    geoDistricts: List<GeoDistrict> = emptyList(),
+    masterOptions: List<MasterOption> = emptyList(),
+    resolvedUiFields: Map<String, UiFieldRule> = emptyMap(),
     ownerName: String,
     onBranchSelected: (BranchConfig) -> Unit,
     onLeadSaved: (LeadSaveOutcome) -> Unit,
@@ -176,21 +186,32 @@ fun AddLeadFlowScreen(
                 1 -> AddLeadStep1Content(
                     state = state,
                     viewModel = addLeadViewModel,
-                    dsaPartners = dsaPartners
+                    dsaPartners = dsaPartners,
+                    masterOptions = masterOptions,
+                    resolvedUiFields = resolvedUiFields
                 )
                 2 -> AddLeadStep2Content(
                     state = state,
                     branches = branches,
                     areas = areas,
+                    geoCountries = geoCountries,
+                    geoStates = geoStates,
+                    geoDistricts = geoDistricts,
+                    resolvedUiFields = resolvedUiFields,
                     onBranchSelected = onBranchSelected,
                     viewModel = addLeadViewModel
                 )
                 3 -> AddLeadStep3Content(
                     state = state,
                     loanCatalog = loanCatalog,
+                    resolvedUiFields = resolvedUiFields,
                     viewModel = addLeadViewModel
                 )
-                4 -> AddLeadStep4Content(state = state, viewModel = addLeadViewModel)
+                4 -> AddLeadStep4Content(
+                    state = state,
+                    resolvedUiFields = resolvedUiFields,
+                    viewModel = addLeadViewModel
+                )
             }
 
             if (state.errorMessage != null) {
@@ -226,7 +247,7 @@ fun AddLeadFlowScreen(
                 if (state.currentStep == 1) {
                     FlmsPrimaryButton(
                         text = "Next",
-                        onClick = { addLeadViewModel.validateAndAdvanceFromStep1() },
+                        onClick = { addLeadViewModel.validateAndAdvanceFromStep1(resolvedUiFields) },
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "add_lead_next_button"
                     )
@@ -241,7 +262,7 @@ fun AddLeadFlowScreen(
                         FlmsPrimaryButton(
                             text = "Next",
                             onClick = {
-                                if (state.currentStep == 2) addLeadViewModel.validateAndAdvanceFromStep2()
+                                if (state.currentStep == 2) addLeadViewModel.validateAndAdvanceFromStep2(resolvedUiFields)
                                 else addLeadViewModel.validateAndAdvanceFromStep3()
                             },
                             modifier = Modifier.weight(1f),

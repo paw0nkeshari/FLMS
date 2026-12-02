@@ -18,25 +18,31 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WhereToVote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -101,6 +107,11 @@ fun LeadDetailsScreen(
     history: List<LeadHistoryEntry>,
     documents: List<LeadDocumentMeta>,
     dsaPartners: List<DsaPartner> = emptyList(),
+    canUnmaskPan: Boolean = false,
+    panSectionVisible: Boolean = true,
+    canEditLead: Boolean = true,
+    canUploadKyc: Boolean = true,
+    onUnmaskPan: (Lead) -> Unit = {},
     onBack: () -> Unit,
     onOpenCalculatorForLead: (Lead) -> Unit,
     onAddFollowUp: (Lead, TaskType, Timestamp, String, String, () -> Unit) -> Unit,
@@ -185,7 +196,9 @@ fun LeadDetailsScreen(
 
             val currentStatus = LeadStatus.fromCode(lead.status)
             val isRejected = currentStatus == LeadStatus.REJECTED
-            val isTerminal = currentStatus == LeadStatus.DISBURSED || currentStatus == LeadStatus.REJECTED
+            val isTerminal = lead.isDisbursed || currentStatus == LeadStatus.REJECTED
+            var panUnmasked by remember(lead.id) { mutableStateOf(false) }
+            var panAuditSent by remember(lead.id) { mutableStateOf(false) }
 
             val cameraLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.TakePicture()
@@ -404,8 +417,56 @@ fun LeadDetailsScreen(
                             cornerRadius = 20.dp
                         ) {
                             DetailKeyValueRow(label = "Mobile", value = FlmsFormatters.maskMobile(lead.mobile))
-                            HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 10.dp))
-                            DetailKeyValueRow(label = "PAN", value = FlmsFormatters.maskPan(lead.panNumber))
+                            if (panSectionVisible) {
+                                HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "PAN",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = if (panUnmasked && canUnmaskPan) {
+                                                lead.panNumber.ifBlank { "Not provided" }
+                                            } else {
+                                                FlmsFormatters.maskPan(lead.panNumber)
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.testTag("lead_pan_value")
+                                        )
+                                        if (canUnmaskPan && lead.panNumber.isNotBlank()) {
+                                            IconButton(
+                                                onClick = {
+                                                    val next = !panUnmasked
+                                                    panUnmasked = next
+                                                    if (next && !panAuditSent) {
+                                                        panAuditSent = true
+                                                        onUnmaskPan(lead)
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("lead_pan_unmask_toggle")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (panUnmasked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                    contentDescription = if (panUnmasked) "Mask PAN" else "Unmask PAN",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 10.dp))
                             DetailKeyValueRow(label = "Required amount", value = FlmsFormatters.formatInr(lead.loanAmount))
 
@@ -468,7 +529,7 @@ fun LeadDetailsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (!isRejected) {
+                                if (!isRejected && canEditLead) {
                                     TextButton(
                                         onClick = { showDisbursementDialog = true },
                                         modifier = Modifier.testTag("lead_disbursement_button")
@@ -538,8 +599,10 @@ fun LeadDetailsScreen(
                                                 onClick = {
                                                     if (meta != null) {
                                                         viewingDocPair = dType to meta
-                                                    } else if (!isRejected) {
+                                                    } else if (!isRejected && canUploadKyc) {
                                                         triggerReupload(dType)
+                                                    } else if (!canUploadKyc) {
+                                                        onShowMessage("KYC upload is disabled for your role.")
                                                     }
                                                 },
                                                 modifier = Modifier.weight(1f)
@@ -642,14 +705,14 @@ fun LeadDetailsScreen(
                         FlmsOutlinedButton(
                             text = "Add follow-up",
                             onClick = { showFollowUpDialog = true },
-                            enabled = !isTerminal,
+                            enabled = !isTerminal && canEditLead,
                             modifier = Modifier.weight(1f),
                             testTag = "add_followup_button"
                         )
                         FlmsPrimaryButton(
                             text = "Update status",
                             onClick = { showStatusDialog = true },
-                            enabled = !isTerminal,
+                            enabled = !isTerminal && canEditLead,
                             modifier = Modifier.weight(1f),
                             testTag = "update_status_button"
                         )
@@ -661,7 +724,7 @@ fun LeadDetailsScreen(
                 KycDocumentViewerDialog(
                     docType = docType,
                     docMeta = docMeta,
-                    canReupload = !isRejected,
+                    canReupload = !isRejected && canUploadKyc,
                     onDismiss = { viewingDocPair = null },
                     onReuploadClick = { triggerReupload(docType) }
                 )
@@ -779,7 +842,10 @@ fun LeadDetailsScreen(
                     onDismissRequest = { showSiteVisitDialog = false },
                     title = { Text("Customer Site Check-In") },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.imePadding(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             FlmsLabeledTextField(
                                 label = "Visit notes",
                                 value = notes,
@@ -885,7 +951,12 @@ private fun AddFollowUpDialog(
         onDismissRequest = onDismiss,
         title = { Text("Schedule Follow-up") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 FlmsDropdownField(
                     label = "Follow-up type",
                     selectedValue = selectedType.label,
@@ -935,7 +1006,12 @@ private fun UpdateStatusDialog(
         onDismissRequest = onDismiss,
         title = { Text("Update Lead Status") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 FlmsDropdownField(
                     label = "New status",
                     selectedValue = selectedStatus.label,

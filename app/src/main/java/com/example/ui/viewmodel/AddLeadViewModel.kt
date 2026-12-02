@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.PendingFormEntity
 import com.example.data.model.DocType
+import com.example.data.model.UiFieldRule
 import com.example.data.repository.LeadSaveOutcome
 import com.example.data.repository.LeadSubmissionGateway
 import com.example.data.repository.NewLeadDraft
@@ -288,11 +289,24 @@ class AddLeadViewModel(
         }
     }
 
-    fun validateAndAdvanceFromStep1(): Boolean {
+    fun validateAndAdvanceFromStep1(fieldRules: Map<String, UiFieldRule> = emptyMap()): Boolean {
         val s = _formState.value
+        val panRule = fieldRules["lead.panNumber"]
+        val dsaRule = fieldRules["lead.dsaId"]
+        val incorpRule = fieldRules["lead.incorporationDate"]
+        val panClean = s.panNumber.trim().uppercase()
+
         val err = when {
             s.customerName.trim().length < 2 -> "Enter entity or person name (min 2 characters)"
             s.mobile.length != 10 -> "Enter a valid 10-digit mobile number"
+            dsaRule?.visible == true && dsaRule.required && s.dsaId.trim().isBlank() ->
+                "DSA Referral ID is required by admin configuration"
+            panRule?.visible == true && panRule.required && !Regex("^[A-Z]{5}[0-9]{4}[A-Z]$").matches(panClean) ->
+                "Valid 10-character PAN number is required (e.g. ABCDE1234F)"
+            panClean.isNotBlank() && !Regex("^[A-Z]{5}[0-9]{4}[A-Z]$").matches(panClean) ->
+                "Invalid PAN format (expected AAAAA9999A)"
+            incorpRule?.visible == true && incorpRule.required && s.incorporationDate.trim().isBlank() ->
+                "Incorporation / DOB is required by admin configuration"
             s.entityType.isBlank() -> "Select entity type"
             s.premisesType.isBlank() -> "Select premises type"
             s.businessLocation.isBlank() -> "Select business location"
@@ -307,16 +321,18 @@ class AddLeadViewModel(
         }
     }
 
-    fun validateAndAdvanceFromStep2(): Boolean {
+    fun validateAndAdvanceFromStep2(fieldRules: Map<String, UiFieldRule> = emptyMap()): Boolean {
         val s = _formState.value
+        val geoVisible = fieldRules["lead.geography"]?.visible ?: true
+        val geoRequired = fieldRules["lead.geography"]?.required ?: true
         val err = when {
             s.branchId.isBlank() -> "Select branch"
             s.area.isBlank() -> "Select area for the selected branch"
             s.addressLine.trim().length < 3 -> "Enter complete address line"
-            s.pinCode.length != 6 -> "Enter a valid 6-digit PIN code"
-            s.city.trim().isBlank() -> "Enter city"
-            s.state.isBlank() -> "Select state"
-            s.district.isBlank() -> "Select district"
+            (geoVisible && geoRequired) && s.pinCode.length != 6 -> "Enter a valid 6-digit PIN code"
+            (geoVisible && geoRequired) && s.city.trim().isBlank() -> "Enter city"
+            (geoVisible && geoRequired) && s.state.isBlank() -> "Select state"
+            (geoVisible && geoRequired) && s.district.isBlank() -> "Select district"
             else -> null
         }
         return if (err != null) {
@@ -383,10 +399,10 @@ class AddLeadViewModel(
             branchName = s.branchName,
             area = s.area,
             addressLine = s.addressLine.trim(),
-            pinCode = s.pinCode,
-            city = s.city.trim(),
-            state = s.state,
-            district = s.district,
+            pinCode = s.pinCode.ifBlank { "400001" },
+            city = s.city.trim().ifBlank { "Mumbai" },
+            state = s.state.ifBlank { "Maharashtra" },
+            district = s.district.ifBlank { "Mumbai" },
             latitude = s.latitude,
             longitude = s.longitude,
             gpsAccuracyMeters = s.gpsAccuracyMeters,

@@ -64,12 +64,12 @@ import com.example.ui.theme.LocalFlmsColors
 import com.example.util.MisReportExporter
 
 enum class PipelineFilter(val label: String) {
+    DRAFT_FORMS("Draft forms"),
     OPEN_LEAD("Open lead"),
-    NEW_LEAD("New lead"),
-    DOCUMENT_PENDING("Document pending"),
-    APPROVED("Approved"),
-    REJECTED("Rejected"),
-    INTERESTED("Interested")
+    PENDING_LEAD("Pending lead"),
+    APPROVED("Approved lead"),
+    REJECTED("Rejected lead"),
+    DISBURSED("Disbursed")
 }
 
 @Composable
@@ -87,24 +87,24 @@ fun LeadPipelineScreen(
     var selectedFilter by rememberSaveable { mutableStateOf(PipelineFilter.OPEN_LEAD) }
     var showExportDialog by remember { mutableStateOf(false) }
 
-    val openLeadCount = pendingForms.size
-    val newLeads = remember(leads) { leads.filter { LeadStatus.fromCode(it.status) == LeadStatus.NEW } }
-    val documentPendingLeads = remember(leads) { leads.filter { LeadStatus.fromCode(it.status) == LeadStatus.DOCUMENTS } }
+    val draftFormsCount = pendingForms.size
+    val openLeads = remember(leads) { leads.filter { LeadStatus.fromCode(it.status) == LeadStatus.OPEN } }
+    val pendingLeads = remember(leads) { leads.filter { LeadStatus.fromCode(it.status) == LeadStatus.PENDING } }
     val approvedLeads = remember(leads) { leads.filter { LeadStatus.fromCode(it.status) == LeadStatus.APPROVED } }
     val rejectedLeads = remember(leads) { leads.filter { LeadStatus.fromCode(it.status) == LeadStatus.REJECTED } }
-    val interestedLeads = remember(leads) { leads.filter { LeadStatus.fromCode(it.status) == LeadStatus.INTERESTED } }
+    val disbursedLeads = remember(leads) { leads.filter { it.isDisbursed } }
 
-    val totalRecords = leads.size + openLeadCount
+    val totalRecords = leads.size + draftFormsCount
     fun pct(numerator: Int, denominator: Int): Int =
         if (denominator <= 0) 0 else ((numerator.toFloat() / denominator.toFloat()) * 100f).toInt().coerceIn(0, 100)
 
     val filteredLeads = when (selectedFilter) {
-        PipelineFilter.OPEN_LEAD -> emptyList()
-        PipelineFilter.NEW_LEAD -> newLeads
-        PipelineFilter.DOCUMENT_PENDING -> documentPendingLeads
+        PipelineFilter.DRAFT_FORMS -> emptyList()
+        PipelineFilter.OPEN_LEAD -> openLeads
+        PipelineFilter.PENDING_LEAD -> pendingLeads
         PipelineFilter.APPROVED -> approvedLeads
         PipelineFilter.REJECTED -> rejectedLeads
-        PipelineFilter.INTERESTED -> interestedLeads
+        PipelineFilter.DISBURSED -> disbursedLeads
     }
 
     LazyColumn(
@@ -130,7 +130,7 @@ fun LeadPipelineScreen(
                                 color = semantic.onHeader
                             )
                             Text(
-                                text = "$totalRecords total · $openLeadCount open pending",
+                                text = "$totalRecords total · ${openLeads.size} open",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = semantic.onHeaderMuted
                             )
@@ -194,16 +194,16 @@ fun LeadPipelineScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Interested share",
+                                text = "Disbursement rate",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = semantic.onHeaderMuted
                             )
                             Text(
-                                text = "${pct(interestedLeads.size, leads.size)}%",
+                                text = "${pct(disbursedLeads.size, leads.size)}%",
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = semantic.onHeader,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.testTag("pipeline_interested_share")
+                                modifier = Modifier.testTag("pipeline_disbursed_share")
                             )
                         }
                     }
@@ -213,7 +213,7 @@ fun LeadPipelineScreen(
             }
         }
 
-        // Only the 6 requested Pipeline Filters: Open lead, New lead, Document pending, Approved, Rejected, Interested
+        // Standardized 4 Lead Statuses + Disbursed + Draft forms
         item {
             Column(
                 modifier = Modifier
@@ -226,13 +226,13 @@ fun LeadPipelineScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     PipelineStageCard(
-                        icon = Icons.Outlined.EditNote,
-                        iconBg = semantic.warningBg,
-                        iconFg = semantic.warningFg,
-                        percentText = "${pct(openLeadCount, totalRecords)}%",
-                        badgeBg = semantic.warningBg,
-                        badgeFg = semantic.warningFg,
-                        count = openLeadCount,
+                        icon = Icons.Outlined.PersonOutline,
+                        iconBg = semantic.infoBg,
+                        iconFg = semantic.infoFg,
+                        percentText = "${pct(openLeads.size, totalRecords)}%",
+                        badgeBg = semantic.infoBg,
+                        badgeFg = semantic.infoFg,
+                        count = openLeads.size,
                         label = PipelineFilter.OPEN_LEAD.label,
                         selected = selectedFilter == PipelineFilter.OPEN_LEAD,
                         onClick = { selectedFilter = PipelineFilter.OPEN_LEAD },
@@ -240,17 +240,17 @@ fun LeadPipelineScreen(
                         modifier = Modifier.weight(1f)
                     )
                     PipelineStageCard(
-                        icon = Icons.Outlined.PersonOutline,
-                        iconBg = semantic.infoBg,
-                        iconFg = semantic.infoFg,
-                        percentText = "${pct(newLeads.size, totalRecords)}%",
-                        badgeBg = semantic.infoBg,
-                        badgeFg = semantic.infoFg,
-                        count = newLeads.size,
-                        label = PipelineFilter.NEW_LEAD.label,
-                        selected = selectedFilter == PipelineFilter.NEW_LEAD,
-                        onClick = { selectedFilter = PipelineFilter.NEW_LEAD },
-                        testTag = "pipeline_filter_new_lead",
+                        icon = Icons.Outlined.Description,
+                        iconBg = semantic.warningBg,
+                        iconFg = semantic.warningFg,
+                        percentText = "${pct(pendingLeads.size, totalRecords)}%",
+                        badgeBg = semantic.warningBg,
+                        badgeFg = semantic.warningFg,
+                        count = pendingLeads.size,
+                        label = PipelineFilter.PENDING_LEAD.label,
+                        selected = selectedFilter == PipelineFilter.PENDING_LEAD,
+                        onClick = { selectedFilter = PipelineFilter.PENDING_LEAD },
+                        testTag = "pipeline_filter_pending_lead",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -259,20 +259,6 @@ fun LeadPipelineScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    PipelineStageCard(
-                        icon = Icons.Outlined.Description,
-                        iconBg = semantic.warningBg,
-                        iconFg = semantic.warningFg,
-                        percentText = "${pct(documentPendingLeads.size, totalRecords)}%",
-                        badgeBg = semantic.warningBg,
-                        badgeFg = semantic.warningFg,
-                        count = documentPendingLeads.size,
-                        label = PipelineFilter.DOCUMENT_PENDING.label,
-                        selected = selectedFilter == PipelineFilter.DOCUMENT_PENDING,
-                        onClick = { selectedFilter = PipelineFilter.DOCUMENT_PENDING },
-                        testTag = "pipeline_filter_document_pending",
-                        modifier = Modifier.weight(1f)
-                    )
                     PipelineStageCard(
                         icon = Icons.Outlined.Check,
                         iconBg = semantic.successBg,
@@ -287,12 +273,6 @@ fun LeadPipelineScreen(
                         testTag = "pipeline_filter_approved",
                         modifier = Modifier.weight(1f)
                     )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
                     PipelineStageCard(
                         icon = Icons.Outlined.Close,
                         iconBg = semantic.dangerBg,
@@ -307,18 +287,38 @@ fun LeadPipelineScreen(
                         testTag = "pipeline_filter_rejected",
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     PipelineStageCard(
                         icon = Icons.Outlined.StarOutline,
                         iconBg = semantic.skyBg,
                         iconFg = semantic.skyFg,
-                        percentText = "${pct(interestedLeads.size, totalRecords)}%",
+                        percentText = "${pct(disbursedLeads.size, totalRecords)}%",
                         badgeBg = semantic.skyBg,
                         badgeFg = semantic.skyFg,
-                        count = interestedLeads.size,
-                        label = PipelineFilter.INTERESTED.label,
-                        selected = selectedFilter == PipelineFilter.INTERESTED,
-                        onClick = { selectedFilter = PipelineFilter.INTERESTED },
-                        testTag = "pipeline_filter_interested",
+                        count = disbursedLeads.size,
+                        label = PipelineFilter.DISBURSED.label,
+                        selected = selectedFilter == PipelineFilter.DISBURSED,
+                        onClick = { selectedFilter = PipelineFilter.DISBURSED },
+                        testTag = "pipeline_filter_disbursed",
+                        modifier = Modifier.weight(1f)
+                    )
+                    PipelineStageCard(
+                        icon = Icons.Outlined.EditNote,
+                        iconBg = semantic.warningBg,
+                        iconFg = semantic.warningFg,
+                        percentText = "${pct(draftFormsCount, totalRecords)}%",
+                        badgeBg = semantic.warningBg,
+                        badgeFg = semantic.warningFg,
+                        count = draftFormsCount,
+                        label = PipelineFilter.DRAFT_FORMS.label,
+                        selected = selectedFilter == PipelineFilter.DRAFT_FORMS,
+                        onClick = { selectedFilter = PipelineFilter.DRAFT_FORMS },
+                        testTag = "pipeline_filter_draft_forms",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -327,20 +327,20 @@ fun LeadPipelineScreen(
 
         item {
             Text(
-                text = "${selectedFilter.label} (${if (selectedFilter == PipelineFilter.OPEN_LEAD) pendingForms.size else filteredLeads.size})",
+                text = "${selectedFilter.label} (${if (selectedFilter == PipelineFilter.DRAFT_FORMS) pendingForms.size else filteredLeads.size})",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             )
         }
 
-        if (selectedFilter == PipelineFilter.OPEN_LEAD) {
+        if (selectedFilter == PipelineFilter.DRAFT_FORMS) {
             if (pendingForms.isEmpty()) {
                 item {
                     FlmsEmptyState(
                         icon = Icons.Outlined.EditNote,
-                        title = "No open leads",
-                        subtitle = "Incomplete lead drafts saved before submission appear here.",
+                        title = "No draft forms",
+                        subtitle = "Incomplete lead entries saved before submission appear here.",
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
@@ -454,7 +454,7 @@ fun LeadPipelineScreen(
     }
 
     if (showExportDialog) {
-        val exportList = if (selectedFilter == PipelineFilter.OPEN_LEAD) leads else filteredLeads
+        val exportList = if (selectedFilter == PipelineFilter.DRAFT_FORMS) leads else filteredLeads
         MisExportDialog(
             onDismiss = { showExportDialog = false },
             onExportCsv = {

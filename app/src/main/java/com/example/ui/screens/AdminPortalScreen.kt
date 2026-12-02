@@ -23,10 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.LocationCity
-import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePickerDialog
@@ -54,10 +52,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.auth.AdminProvisionResult
+import com.example.data.model.EffectivePermissions
+import com.example.data.model.EmployeeProfile
+import com.example.data.model.FieldTask
 import com.example.data.model.FlmsFormatters
 import com.example.data.model.Lead
 import com.example.data.model.LeadStatus
 import com.example.data.model.UiState
+import com.example.data.model.buildLeadMigrationPreview
 import com.example.data.repository.computeDashboardKpiComparison
 import com.example.ui.components.FlmsAvatarCircle
 import com.example.ui.components.FlmsBackButton
@@ -65,9 +68,7 @@ import com.example.ui.components.FlmsCard
 import com.example.ui.components.FlmsEmptyState
 import com.example.ui.components.FlmsHeaderContainer
 import com.example.ui.components.LeadStatusBadge
-import com.example.ui.components.SiteVisitsMapPanel
 import com.example.ui.components.StatusPill
-import com.example.ui.components.resolveSiteVisitLeadStatus
 import com.example.ui.theme.LocalFlmsColors
 import com.example.ui.viewmodel.AdminPortalViewModel
 import com.example.util.MisReportExporter
@@ -75,17 +76,21 @@ import java.util.Locale
 
 private enum class AdminPortalTab(val label: String) {
     LEADS("Team Leads & KYC"),
-    CATALOG("Branches & Products"),
-    DSA_TEAM("DSAs & Team"),
-    ATTENDANCE("Field Attendance")
+    SITE_VISITS("Site Visits & GPS"),
+    TASKS("Team Tasks"),
+    CATALOG("Branches, Geo & Config"),
+    TEAM_AUTH("Team, DSAs & Access"),
+    GOVERNANCE("Migration & Audit")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminPortalScreen(
     adminViewModel: AdminPortalViewModel,
+    currentActorUid: String,
     currentActorName: String,
     isAdminAccount: Boolean,
+    effectivePermissions: EffectivePermissions,
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -94,15 +99,33 @@ fun AdminPortalScreen(
 
     val allLeadsState by adminViewModel.allLeadsState.collectAsStateWithLifecycle()
     val allUsers by adminViewModel.allUsers.collectAsStateWithLifecycle()
-    val allAttendance by adminViewModel.allAttendance.collectAsStateWithLifecycle()
+    val allTasks by adminViewModel.allTasks.collectAsStateWithLifecycle()
     val allSiteVisits by adminViewModel.allSiteVisits.collectAsStateWithLifecycle()
-    val attendanceDateRange by adminViewModel.attendanceDateRange.collectAsStateWithLifecycle()
+    val analyticsDateRange by adminViewModel.analyticsDateRange.collectAsStateWithLifecycle()
+    val passwordResetRequests by adminViewModel.passwordResetRequests.collectAsStateWithLifecycle()
+    val enterpriseAuditLogs by adminViewModel.enterpriseAuditLogs.collectAsStateWithLifecycle()
+    val adminAuditLogs by adminViewModel.auditLogs.collectAsStateWithLifecycle()
+    val authEvents by adminViewModel.authEvents.collectAsStateWithLifecycle()
     val branches by adminViewModel.branches.collectAsStateWithLifecycle()
     val areas by adminViewModel.areasForBranch.collectAsStateWithLifecycle()
+    val geoCountries by adminViewModel.geoCountries.collectAsStateWithLifecycle()
+    val geoStates by adminViewModel.geoStates.collectAsStateWithLifecycle()
+    val geoDistricts by adminViewModel.geoDistricts.collectAsStateWithLifecycle()
+    val masterOptions by adminViewModel.masterOptions.collectAsStateWithLifecycle()
+    val uiFieldConfigs by adminViewModel.uiFieldConfigs.collectAsStateWithLifecycle()
+    val permissionCatalog by adminViewModel.permissionCatalog.collectAsStateWithLifecycle()
     val loanCatalog by adminViewModel.loanCatalog.collectAsStateWithLifecycle()
     val dsaPartners by adminViewModel.dsaPartners.collectAsStateWithLifecycle()
     val selectedBranchId by adminViewModel.selectedBranchId.collectAsStateWithLifecycle()
 
+    val visibleTabs = remember(effectivePermissions) {
+        AdminPortalTab.entries.filter { tab ->
+            when (tab) {
+                AdminPortalTab.GOVERNANCE -> effectivePermissions.isGlobalScope || effectivePermissions.canViewAudit || effectivePermissions.canManageSettings
+                else -> true
+            }
+        }
+    }
     var selectedTab by remember { mutableStateOf(AdminPortalTab.LEADS) }
     var reviewingLead by remember { mutableStateOf<Lead?>(null) }
     var historyLead by remember { mutableStateOf<Lead?>(null) }
@@ -111,8 +134,16 @@ fun AdminPortalScreen(
     var showAddArea by remember { mutableStateOf(false) }
     var showAddProduct by remember { mutableStateOf(false) }
     var showAddDsa by remember { mutableStateOf(false) }
-    var showAttendanceDatePicker by remember { mutableStateOf(false) }
-    var editingUser by remember { mutableStateOf<com.example.data.model.EmployeeProfile?>(null) }
+    var showAddGeo by remember { mutableStateOf(false) }
+    var showAddMasterOption by remember { mutableStateOf(false) }
+    var showUiFieldEditor by remember { mutableStateOf(false) }
+    var showAssignTask by remember { mutableStateOf(false) }
+    var editingTask by remember { mutableStateOf<FieldTask?>(null) }
+    var showProvisionDialog by remember { mutableStateOf(false) }
+    var isProvisioning by remember { mutableStateOf(false) }
+    var provisionResult by remember { mutableStateOf<AdminProvisionResult?>(null) }
+    var showAnalyticsDatePicker by remember { mutableStateOf(false) }
+    var editingUser by remember { mutableStateOf<EmployeeProfile?>(null) }
 
     BackHandler { onBack() }
 
@@ -127,9 +158,10 @@ fun AdminPortalScreen(
 
     val teamLeads = (allLeadsState as? UiState.Success)?.data.orEmpty()
     val totalDisbursed = remember(teamLeads) { teamLeads.sumOf { it.disbursedAmount ?: 0L } }
-    val kpiComparison = remember(teamLeads, attendanceDateRange) {
-        computeDashboardKpiComparison(teamLeads, attendanceDateRange)
+    val kpiComparison = remember(teamLeads, analyticsDateRange) {
+        computeDashboardKpiComparison(teamLeads, analyticsDateRange)
     }
+    val migrationPreview = remember(teamLeads) { buildLeadMigrationPreview(teamLeads) }
 
     Column(
         modifier = Modifier
@@ -147,7 +179,7 @@ fun AdminPortalScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "Manager & Admin Portal",
+                            text = if (isAdminAccount) "Admin Control Portal" else "Manager Portal",
                             style = MaterialTheme.typography.titleLarge,
                             color = semantic.onHeader,
                             fontWeight = FontWeight.Bold
@@ -160,21 +192,23 @@ fun AdminPortalScreen(
                     }
                 }
 
-                Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { showExportDialog = true }
-                        .testTag("admin_export_mis_button"),
-                    shape = RoundedCornerShape(50),
-                    color = semantic.headerGlass
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                if (effectivePermissions.canExportReports || isAdminAccount) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { showExportDialog = true }
+                            .testTag("admin_export_mis_button"),
+                        shape = RoundedCornerShape(50),
+                        color = semantic.headerGlass
                     ) {
-                        Icon(Icons.Outlined.Download, contentDescription = "Export MIS", tint = semantic.onHeader, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("MIS", style = MaterialTheme.typography.labelLarge, color = semantic.onHeader)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = "Export MIS", tint = semantic.onHeader, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("MIS", style = MaterialTheme.typography.labelLarge, color = semantic.onHeader)
+                        }
                     }
                 }
             }
@@ -187,7 +221,7 @@ fun AdminPortalScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AdminPortalTab.entries.forEach { tab ->
+                visibleTabs.forEach { tab ->
                     val selected = tab == selectedTab
                     Surface(
                         modifier = Modifier
@@ -251,12 +285,12 @@ fun AdminPortalScreen(
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Text(
-                                                    text = "${attendanceDateRange.startDateKey} → ${attendanceDateRange.endDateKey} vs ${kpiComparison.previousStartDateKey} → ${kpiComparison.previousEndDateKey}",
+                                                    text = "${analyticsDateRange.startDateKey} → ${analyticsDateRange.endDateKey} vs ${kpiComparison.previousStartDateKey} → ${kpiComparison.previousEndDateKey}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
-                                            TextButton(onClick = { showAttendanceDatePicker = true }) {
+                                            TextButton(onClick = { showAnalyticsDatePicker = true }) {
                                                 Text("Dates")
                                             }
                                         }
@@ -387,6 +421,25 @@ fun AdminPortalScreen(
                 }
             }
 
+            AdminPortalTab.SITE_VISITS -> {
+                AdminSiteVisitsTabContent(
+                    analyticsDateRange = analyticsDateRange,
+                    allSiteVisits = allSiteVisits,
+                    teamLeads = teamLeads,
+                    onOpenDatePicker = { showAnalyticsDatePicker = true },
+                    onSelectPresetDays = { adminViewModel.setAnalyticsPresetDays(it) }
+                )
+            }
+
+            AdminPortalTab.TASKS -> {
+                AdminTasksTabContent(
+                    tasks = allTasks,
+                    canAssignTasks = effectivePermissions.canAssignTask || effectivePermissions.canManageTasks || isAdminAccount,
+                    onOpenAssignTask = { showAssignTask = true },
+                    onEditTask = { editingTask = it }
+                )
+            }
+
             AdminPortalTab.CATALOG -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -400,9 +453,11 @@ fun AdminPortalScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Branches (${branches.size})", style = MaterialTheme.typography.titleLarge)
-                            TextButton(onClick = { showAddBranch = true }) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Add branch")
+                            if (effectivePermissions.canManageBranches) {
+                                TextButton(onClick = { showAddBranch = true }) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Add branch")
+                                }
                             }
                         }
                     }
@@ -441,9 +496,11 @@ fun AdminPortalScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Areas (${areas.size})", style = MaterialTheme.typography.titleMedium)
-                            TextButton(onClick = { showAddArea = true }, enabled = branches.isNotEmpty()) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Add area")
+                            if (effectivePermissions.canManageBranches) {
+                                TextButton(onClick = { showAddArea = true }, enabled = branches.isNotEmpty()) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Add area")
+                                }
                             }
                         }
                     }
@@ -462,10 +519,52 @@ fun AdminPortalScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Text("Geography (${geoCountries.size}C · ${geoStates.size}S · ${geoDistricts.size}D)", style = MaterialTheme.typography.titleMedium)
+                            if (effectivePermissions.canManageGeo) {
+                                TextButton(onClick = { showAddGeo = true }) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Add geo")
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Master Options (${masterOptions.size})", style = MaterialTheme.typography.titleMedium)
+                            if (effectivePermissions.canManageSettings || isAdminAccount) {
+                                TextButton(onClick = { showAddMasterOption = true }) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Add option")
+                                }
+                            }
+                        }
+                    }
+                    items(masterOptions.take(20), key = { it.id }) { opt ->
+                        FlmsCard(cornerRadius = 14.dp) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(opt.label, style = MaterialTheme.typography.titleSmall)
+                                Text("${opt.optionType} · ${opt.code}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text("Loan catalog (${loanCatalog.size})", style = MaterialTheme.typography.titleLarge)
-                            TextButton(onClick = { showAddProduct = true }) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Add product")
+                            if (effectivePermissions.canManageProducts) {
+                                TextButton(onClick = { showAddProduct = true }) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Add product")
+                                }
                             }
                         }
                     }
@@ -478,12 +577,30 @@ fun AdminPortalScreen(
                 }
             }
 
-            AdminPortalTab.DSA_TEAM -> {
+            AdminPortalTab.TEAM_AUTH -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    adminAccessGovernanceSection(
+                        effectivePermissions = effectivePermissions,
+                        resetRequests = passwordResetRequests,
+                        permissionCatalog = permissionCatalog,
+                        uiFieldConfigs = uiFieldConfigs,
+                        onOpenProvisionDialog = { showProvisionDialog = true },
+                        onResolveReset = { req, status ->
+                            adminViewModel.resolvePasswordResetRequest(req, currentActorName, status, "Processed by $currentActorName")
+                        },
+                        onToggleFeatureKillSwitch = { key, enabled ->
+                            adminViewModel.toggleFeatureKillSwitch(key, enabled, currentActorName)
+                        },
+                        onToggleRolePermission = { role, key, allow ->
+                            adminViewModel.setRolePermission(role, key, allow, currentActorName)
+                        },
+                        onOpenUiFieldEditor = { showUiFieldEditor = true }
+                    )
+
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -491,9 +608,11 @@ fun AdminPortalScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("DSA partners (${dsaPartners.size})", style = MaterialTheme.typography.titleLarge)
-                            TextButton(onClick = { showAddDsa = true }) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Add DSA")
+                            if (effectivePermissions.canManageProducts || isAdminAccount) {
+                                TextButton(onClick = { showAddDsa = true }) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Add DSA")
+                                }
                             }
                         }
                     }
@@ -518,7 +637,7 @@ fun AdminPortalScreen(
                     }
                     items(allUsers, key = { it.userId }) { user ->
                         FlmsCard(
-                            onClick = if (isAdminAccount) ({ editingUser = user }) else null,
+                            onClick = if (effectivePermissions.canManageEmployees || isAdminAccount) ({ editingUser = user }) else null,
                             cornerRadius = 16.dp
                         ) {
                             Row(
@@ -531,7 +650,7 @@ fun AdminPortalScreen(
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column {
                                         Text(user.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        Text("${user.designation} · ${user.branchName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${user.designation} · ${user.branchName} · ${user.status}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                                 StatusPill(text = user.role, bg = semantic.infoBg, fg = semantic.infoFg)
@@ -541,145 +660,15 @@ fun AdminPortalScreen(
                 }
             }
 
-            AdminPortalTab.ATTENDANCE -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item {
-                        FlmsCard(cornerRadius = 18.dp) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Date Range Filter",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${attendanceDateRange.startDateKey} → ${attendanceDateRange.endDateKey}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Surface(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { showAttendanceDatePicker = true }
-                                        .testTag("attendance_custom_date_range_button"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DateRange,
-                                            contentDescription = "Select custom date range",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Pick Dates",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(1 to "Today", 7 to "7 Days", 30 to "30 Days").forEach { (days, label) ->
-                                    val isSelected = attendanceDateRange.presetDays == days
-                                    Surface(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .clickable { adminViewModel.setAttendancePresetDays(days) }
-                                            .testTag("attendance_preset_${days}d"),
-                                        shape = RoundedCornerShape(50),
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item { Text("Team attendance (${allAttendance.size})", style = MaterialTheme.typography.titleLarge) }
-                    if (allAttendance.isEmpty()) {
-                        item {
-                            FlmsEmptyState(
-                                icon = Icons.Outlined.PeopleOutline,
-                                title = "No shift check-ins in range",
-                                subtitle = "No attendance records matched ${attendanceDateRange.startDateKey} to ${attendanceDateRange.endDateKey}."
-                            )
-                        }
-                    } else {
-                        items(allAttendance.take(25), key = { it.id }) { rec ->
-                            FlmsCard(cornerRadius = 16.dp) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Column {
-                                        Text(rec.employeeName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        Text("${rec.dateKey} · ${rec.branchName} · ${rec.visitCount} visit(s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    StatusPill(
-                                        text = if (rec.status == "CHECKED_OUT") "Checked out" else "Active",
-                                        bg = if (rec.status == "CHECKED_OUT") semantic.successBg else semantic.infoBg,
-                                        fg = if (rec.status == "CHECKED_OUT") semantic.successFg else semantic.infoFg
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    item { Text("Recent site visits (${allSiteVisits.size})", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 6.dp)) }
-                    item {
-                        SiteVisitsMapPanel(
-                            siteVisits = allSiteVisits,
-                            leads = teamLeads,
-                            title = "Team Site Visits Map"
-                        )
-                    }
-                    items(allSiteVisits.take(20), key = { it.id }) { visit ->
-                        FlmsCard(cornerRadius = 16.dp) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${visit.ownerName} → ${visit.customerName} (${visit.leadNumber})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                LeadStatusBadge(status = resolveSiteVisitLeadStatus(visit, teamLeads))
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(visit.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+            AdminPortalTab.GOVERNANCE -> {
+                AdminGovernanceTabContent(
+                    migrationPreview = migrationPreview,
+                    enterpriseAuditLogs = enterpriseAuditLogs,
+                    adminAuditLogs = adminAuditLogs,
+                    authEvents = authEvents,
+                    canManageSettings = effectivePermissions.canManageSettings || isAdminAccount,
+                    onRunMigration = { adminViewModel.runLegacyLeadMigration(currentActorName) }
+                )
             }
         }
     }
@@ -696,8 +685,8 @@ fun AdminPortalScreen(
             onReviewDoc = { doc, status, reason ->
                 adminViewModel.reviewDocument(lead, doc, currentActorName, status, reason)
             },
-            onUpdateAndReassign = { status, owner, sanctioned, remark ->
-                adminViewModel.updateAndReassignLead(lead, currentActorName, status, owner, sanctioned, remark) {
+            onUpdateAndReassign = { status, owner, sanctioned, markDisbursed, remark ->
+                adminViewModel.updateAndReassignLead(lead, currentActorName, status, owner, sanctioned, markDisbursed, remark) {
                     reviewingLead = null
                 }
             }
@@ -752,14 +741,130 @@ fun AdminPortalScreen(
         )
     }
 
+    if (showAddGeo) {
+        AddGeoItemDialog(
+            countries = geoCountries,
+            states = geoStates,
+            onDismiss = { showAddGeo = false },
+            onAddCountry = { name, code -> adminViewModel.upsertGeoCountry(name, code) { showAddGeo = false } },
+            onAddState = { countryId, name, code -> adminViewModel.upsertGeoState(countryId, name, code) { showAddGeo = false } },
+            onAddDistrict = { stateId, stateName, name -> adminViewModel.upsertGeoDistrict(stateId, stateName, name) { showAddGeo = false } }
+        )
+    }
+
+    if (showAddMasterOption) {
+        AddMasterOptionDialog(
+            onDismiss = { showAddMasterOption = false },
+            onSave = { type, code, label ->
+                adminViewModel.upsertMasterOption(type, code, label) { showAddMasterOption = false }
+            }
+        )
+    }
+
+    if (showUiFieldEditor) {
+        EditUiFieldRuleDialog(
+            uiFieldConfigs = uiFieldConfigs,
+            onDismiss = { showUiFieldEditor = false },
+            onSave = { tType, tId, key, rule ->
+                adminViewModel.upsertUiFieldRule(tType, tId, key, rule) { showUiFieldEditor = false }
+            }
+        )
+    }
+
+    if (showAssignTask) {
+        AssignTaskDialog(
+            teamUsers = allUsers,
+            leads = teamLeads,
+            onDismiss = { showAssignTask = false },
+            onSave = { assignee, title, desc, tType, prio, dueTs, dueLbl, lead ->
+                adminViewModel.createOrAssignTeamTask(
+                    assignee = assignee,
+                    assignerName = currentActorName,
+                    title = title,
+                    description = desc,
+                    taskType = tType,
+                    priority = prio,
+                    dueTimestamp = dueTs,
+                    dueLabel = dueLbl,
+                    lead = lead
+                ) { showAssignTask = false }
+            }
+        )
+    }
+
+    editingTask?.let { task ->
+        EditTaskAdminDialog(
+            task = task,
+            teamUsers = allUsers,
+            onDismiss = { editingTask = null },
+            onSave = { status, prio, assignee ->
+                adminViewModel.updateTeamTask(task, currentActorName, status, prio, assignee) {
+                    editingTask = null
+                }
+            }
+        )
+    }
+
+    if (showProvisionDialog) {
+        ProvisionEmployeeDialog(
+            branches = branches,
+            isSubmitting = isProvisioning,
+            onDismiss = { showProvisionDialog = false },
+            onSubmit = { input ->
+                isProvisioning = true
+                adminViewModel.provisionEmployeeAccount(
+                    context = context,
+                    adminUid = currentActorUid,
+                    adminName = currentActorName,
+                    loginId = input.loginId,
+                    name = input.name,
+                    mobile = input.mobile,
+                    contactEmail = input.contactEmail,
+                    role = input.role,
+                    designation = input.designation,
+                    department = input.department,
+                    branchId = input.branchId,
+                    branchName = input.branchName,
+                    reportsTo = input.reportsTo,
+                    monthlyTarget = input.monthlyTarget,
+                    temporaryPassword = input.temporaryPassword
+                ) { res ->
+                    isProvisioning = false
+                    res.onSuccess { created ->
+                        showProvisionDialog = false
+                        provisionResult = created
+                    }
+                }
+            }
+        )
+    }
+
+    provisionResult?.let { created ->
+        ProvisionResultOnceDialog(
+            result = created,
+            onDismiss = { provisionResult = null },
+            onCopied = onShowMessage
+        )
+    }
+
     editingUser?.let { targetUser ->
-        EditUserRoleTargetDialog(
+        ManageEmployeeAccessDialog(
             user = targetUser,
+            currentActorUid = currentActorUid,
+            canManageAdmins = effectivePermissions.canManageAdmins,
             onDismiss = { editingUser = null },
-            onSave = { role, target, volTarget ->
+            onSaveRoleAndTarget = { role, target, volTarget ->
                 adminViewModel.updateUserRoleAndTarget(targetUser, role, target, volTarget) {
                     editingUser = null
                 }
+            },
+            onChangeStatus = { newStatus, reason ->
+                adminViewModel.toggleEmployeeStatus(targetUser, newStatus, currentActorName, reason)
+                editingUser = null
+            },
+            onToggleAdminPrivilege = { makeAdmin, reason ->
+                adminViewModel.grantOrRevokeAdminPrivilege(targetUser, makeAdmin, currentActorName, reason)
+                editingUser = null
             }
         )
     }
@@ -788,19 +893,19 @@ fun AdminPortalScreen(
         )
     }
 
-    if (showAttendanceDatePicker) {
+    if (showAnalyticsDatePicker) {
         val dateRangePickerState = rememberDateRangePickerState()
         DatePickerDialog(
-            onDismissRequest = { showAttendanceDatePicker = false },
+            onDismissRequest = { showAnalyticsDatePicker = false },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val start = dateRangePickerState.selectedStartDateMillis
                         val end = dateRangePickerState.selectedEndDateMillis ?: start
                         if (start != null && end != null) {
-                            adminViewModel.setAttendancePickerRange(start, end)
+                            adminViewModel.setAnalyticsPickerRange(start, end)
                         }
-                        showAttendanceDatePicker = false
+                        showAnalyticsDatePicker = false
                     },
                     enabled = dateRangePickerState.selectedStartDateMillis != null
                 ) {
@@ -808,7 +913,7 @@ fun AdminPortalScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAttendanceDatePicker = false }) {
+                TextButton(onClick = { showAnalyticsDatePicker = false }) {
                     Text("Cancel")
                 }
             }

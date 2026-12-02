@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
   <title>FLMS Admin Control Panel</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./assets/admin.css" />
+  <link rel="stylesheet" href="../shared/flms-theme.css" />
   <script>
     (function (l) {
       if (l.search[1] === "/") {
@@ -21,95 +21,135 @@
 </head>
 <body>
 
-  <!-- LOGIN VIEW -->
+  <!-- ENTERPRISE ADMIN LOGIN VIEW (Login ID + Password Only) -->
   <section id="loginShell" class="login-shell">
     <div class="login-card">
       <div class="login-brand">
         <div class="brand-mark">FLMS</div>
         <div>
           <h1 style="font-size:20px;font-weight:800;color:var(--brand-purple-dark);">FLMS Admin Control Panel</h1>
-          <p style="font-size:12.5px;color:var(--text-muted);">Enterprise RBAC · Permissions · Audit · Operations</p>
+          <p style="font-size:12.5px;color:var(--text-muted);">Enterprise Governance · RBAC · Operations</p>
         </div>
       </div>
-      <p style="font-size:13.5px;color:var(--text-secondary);margin-bottom:20px;">
-        Sign in with your authorized Administrator, Executive (CEO/COO), Branch Manager, or Credit Officer Google account. All access is verified in real time against shared Firestore security rules.
-      </p>
-      <button id="btnGoogleSignIn" type="button" class="btn btn-primary" style="width:100%;height:46px;font-size:14.5px;">
-        Sign in with Google
-      </button>
-      <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-muted);">
+
+      <form id="adminPasswordLoginForm" style="display:flex;flex-direction:column;gap:12px;">
+        <div>
+          <label class="field-label" for="adminLoginIdentifier">FLMS Login ID *</label>
+          <input id="adminLoginIdentifier" class="input" type="text" autocomplete="username" placeholder="e.g., pawan.admin" required />
+        </div>
+        <div>
+          <label class="field-label" for="adminLoginPassword">Password *</label>
+          <div class="password-wrap">
+            <input id="adminLoginPassword" class="input" type="password" autocomplete="current-password" placeholder="Enter your password" required />
+            <button id="btnToggleAdminPw" type="button" class="password-toggle-btn">Show</button>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <button id="btnForgotAdminPw" type="button" style="background:none;border:none;color:var(--brand-purple);font:inherit;font-size:12px;font-weight:700;cursor:pointer;">Forgot Password?</button>
+          <span style="font-size:11px;color:var(--text-muted);">5-min auto sign-out</span>
+        </div>
+        <button id="btnAdminPasswordSignIn" type="submit" class="btn btn-primary" style="width:100%;height:44px;font-size:14px;">
+          Sign In
+        </button>
+      </form>
+
+      <div class="info-banner" style="margin-top:14px;font-size:12px;">
+        Admin-provisioned Login ID &amp; Password authentication only. First-time temporary passwords must be changed immediately on sign-in.
+      </div>
+
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-muted);">
         <span>Shared DB: <code>ai-studio-android-flms...</code></span>
         <a href="../" style="color:var(--brand-purple);font-weight:700;text-decoration:none;">Staff Web App &rarr;</a>
       </div>
+      <div id="authInfo" class="info-banner hidden"></div>
       <div id="authError" class="error-banner hidden"></div>
     </div>
   </section>
 
-  <!-- ADMIN CONTROL PANEL SHELL -->
-  <div id="adminShell" class="admin-layout hidden">
+  <!-- ADMIN CONTROL PANEL SHELL (13 Enterprise Governance Sections) -->
+  <div id="adminShell" class="enterprise-layout hidden">
     <aside id="sidebarNav" class="sidebar">
       <div class="sidebar-header">
-        <div class="brand-mark" style="width:38px;height:38px;font-size:13px;">FLMS</div>
-        <div>
-          <div style="font-weight:800;font-size:14px;">FLMS Admin</div>
-          <div style="font-size:11px;opacity:0.75;">Control Center</div>
+        <div class="sidebar-brand-group">
+          <div class="brand-mark" style="width:36px;height:36px;font-size:12.5px;">FLMS</div>
+          <div class="brand-text">
+            <div style="font-weight:800;font-size:14px;line-height:1.2;">FLMS Admin</div>
+            <div style="font-size:11px;opacity:0.75;">Control Center</div>
+          </div>
         </div>
+        <button id="btnToggleSidebar" type="button" class="sidebar-collapse-btn" title="Collapse or expand navigation">&#9776;</button>
       </div>
 
       <nav class="sidebar-nav">
-        <div class="nav-section-label">Overview</div>
+        <div class="nav-section-label">1. Executive</div>
         <button class="nav-item active" data-section="dashboard" data-perm="dashboard.view">
-          <span>Master Dashboard</span>
+          <span class="nav-item-inner"><span class="nav-icon">&#9638;</span><span class="nav-label">1. Overview</span></span>
         </button>
 
-        <div class="nav-section-label">Operations</div>
+        <div class="nav-section-label">2–5. Organization &amp; Access</div>
+        <button class="nav-item" data-section="employees" data-perm="employees.manage">
+          <span class="nav-item-inner"><span class="nav-icon">&#9786;</span><span class="nav-label">2. Employee Management</span></span>
+          <span id="navEmpCount" class="nav-count">0</span>
+        </button>
+        <button class="nav-item" data-section="permissions" data-perm="permissions.manage">
+          <span class="nav-item-inner"><span class="nav-icon">&#9919;</span><span class="nav-label">3. Roles &amp; Permissions</span></span>
+        </button>
+        <button class="nav-item" data-section="branches" data-perm="branches.manage">
+          <span class="nav-item-inner"><span class="nav-icon">&#9962;</span><span class="nav-label">4. Branch Management</span></span>
+        </button>
+        <button class="nav-item" data-section="geography" data-perm="geo.manage">
+          <span class="nav-item-inner"><span class="nav-icon">&#9906;</span><span class="nav-label">5. Geographic Management</span></span>
+        </button>
+
+        <div class="nav-section-label">6–9. Lending &amp; Operations</div>
+        <button class="nav-item" data-section="products" data-perm="products.manage">
+          <span class="nav-item-inner"><span class="nav-icon">&#9670;</span><span class="nav-label">6. Product Management</span></span>
+        </button>
         <button class="nav-item" data-section="leads" data-perm="leads.view">
-          <span>Lead Management</span>
+          <span class="nav-item-inner"><span class="nav-icon">&#9733;</span><span class="nav-label">7. Lead Administration</span></span>
           <span id="navLeadsCount" class="nav-count">0</span>
         </button>
         <button class="nav-item" data-section="kyc" data-perm="kyc.review">
-          <span>KYC Verification</span>
+          <span class="nav-item-inner"><span class="nav-icon">&#10003;</span><span class="nav-label">8. KYC Management</span></span>
           <span id="navKycCount" class="nav-count">0</span>
         </button>
+        <button class="nav-item" data-section="tasks" data-perm="tasks.view">
+          <span class="nav-item-inner"><span class="nav-icon">&#9745;</span><span class="nav-label">9. Task Management</span></span>
+          <span id="navTasksCount" class="nav-count">0</span>
+        </button>
+
+        <div class="nav-section-label">10–13. Governance &amp; Account</div>
         <button class="nav-item" data-section="reports" data-perm="reports.view">
-          <span>Reports &amp; Analytics</span>
+          <span class="nav-item-inner"><span class="nav-icon">&#9636;</span><span class="nav-label">10. Reports &amp; Analytics</span></span>
         </button>
-
-        <div class="nav-section-label">Access &amp; Organization</div>
-        <button class="nav-item" data-section="employees" data-perm="employees.manage">
-          <span>Employees &amp; Invites</span>
-          <span id="navEmpCount" class="nav-count">0</span>
-        </button>
-        <button class="nav-item" data-section="roles" data-perm="permissions.manage">
-          <span>Role Management</span>
-        </button>
-        <button class="nav-item" data-section="permissions" data-perm="permissions.manage">
-          <span>Permission Control</span>
-        </button>
-        <button class="nav-item" data-section="branches" data-perm="branches.manage">
-          <span>Branches &amp; Areas</span>
-        </button>
-
-        <div class="nav-section-label">Governance</div>
         <button class="nav-item" data-section="audit" data-perm="audit.view">
-          <span>Audit &amp; Security</span>
+          <span class="nav-item-inner"><span class="nav-icon">&#9888;</span><span class="nav-label">11. Audit &amp; Security</span></span>
         </button>
         <button class="nav-item" data-section="settings" data-perm="settings.manage">
-          <span>System Settings</span>
+          <span class="nav-item-inner"><span class="nav-icon">&#9881;</span><span class="nav-label">12. System Configuration</span></span>
+        </button>
+        <button class="nav-item" data-section="profile">
+          <span class="nav-item-inner"><span class="nav-icon">&#9823;</span><span class="nav-label">13. Admin Profile</span></span>
         </button>
       </nav>
     </aside>
 
     <div class="main-area">
       <header class="topbar">
-        <div class="topbar-title-group">
+        <div class="topbar-left">
           <button id="btnMobileMenu" type="button" class="btn btn-outline btn-sm mobile-menu-btn">Menu</button>
-          <h2 id="topbarSectionTitle">Master Executive Dashboard</h2>
+          <div>
+            <div id="topbarBreadcrumb" class="breadcrumbs">FLMS Admin / Overview</div>
+            <h2 id="topbarSectionTitle">Executive Overview</h2>
+          </div>
         </div>
-        <div class="topbar-meta">
+        <div class="topbar-right">
+          <input id="globalAdminSearch" class="topbar-search" placeholder="Global search (leads, staff, branch, tasks)..." />
           <span id="connStatusPill" class="status-pill">Live Sync</span>
-          <span id="adminUserPill" class="status-pill"></span>
-          <a href="../" class="btn btn-outline btn-sm" style="text-decoration:none;">Staff Web App</a>
+          <span id="sessionCountdownPill" class="status-pill" title="5-minute inactivity auto sign-out timer">Idle: 5:00</span>
+          <button id="btnAdminAlerts" type="button" class="btn btn-outline btn-sm">Alerts (<span id="adminAlertsCount">0</span>)</button>
+          <button id="btnTopProfile" type="button" class="btn btn-outline btn-sm"><span id="adminUserPill">Admin</span></button>
+          <a href="../" class="btn btn-outline btn-sm">Staff Web App</a>
           <button id="btnSignOut" type="button" class="btn btn-danger btn-sm">Sign Out</button>
         </div>
       </header>
@@ -129,8 +169,54 @@
     </div>
   </div>
 
-  <div id="toast" class="toast"></div>
+  <!-- FORCED FIRST-LOGIN PASSWORD ROTATION MODAL (Non-Dismissible) -->
+  <div id="forcePwBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:480px;">
+      <div class="modal-header">
+        <h3 style="font-size:16px;font-weight:800;color:var(--brand-purple-dark);">Mandatory First-Login Password Change</h3>
+      </div>
+      <p style="font-size:13px;color:var(--text-secondary);margin-bottom:12px;">
+        You signed in using an Admin-issued temporary password. Set a new strong private password before accessing the FLMS Admin Control Panel.
+      </p>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div>
+          <label class="field-label" for="adminForceOldPw">Current Temporary Password *</label>
+          <input id="adminForceOldPw" class="input" type="password" autocomplete="current-password" placeholder="Re-enter temporary password" />
+        </div>
+        <div>
+          <label class="field-label" for="adminForceNewPw1">New Password * (8+ chars, upper, lower, digit, symbol)</label>
+          <input id="adminForceNewPw1" class="input" type="password" autocomplete="new-password" placeholder="Create strong password" />
+        </div>
+        <div>
+          <label class="field-label" for="adminForceNewPw2">Confirm New Password *</label>
+          <input id="adminForceNewPw2" class="input" type="password" autocomplete="new-password" placeholder="Repeat new password" />
+        </div>
+      </div>
+      <div id="adminForcePwErr" class="error-banner hidden"></div>
+      <div style="margin-top:16px;display:flex;justify-content:space-between;gap:10px;">
+        <button id="btnAdminForceSignOut" type="button" class="btn btn-outline">Sign Out</button>
+        <button id="btnAdminForceSave" type="button" class="btn btn-primary">Update Password &amp; Continue</button>
+      </div>
+    </div>
+  </div>
 
+  <!-- 5-MINUTE INACTIVITY WARNING MODAL -->
+  <div id="sessionWarningBackdrop" class="modal-backdrop" role="alertdialog" aria-modal="true">
+    <div class="modal-card" style="max-width:460px;">
+      <div class="modal-header">
+        <h3 style="font-size:16px;font-weight:800;color:var(--danger-fg);">Session Expiring Due to Inactivity</h3>
+      </div>
+      <p style="font-size:13.5px;color:var(--text-secondary);">
+        For enterprise security, your FLMS Admin session will automatically sign out and clear active data in <strong id="sessionWarnSeconds" style="color:var(--danger-fg);font-size:16px;">60</strong> seconds.
+      </p>
+      <div style="margin-top:18px;display:flex;justify-content:flex-end;gap:10px;">
+        <button id="btnSessionSignOutNow" type="button" class="btn btn-danger">Sign Out Now</button>
+        <button id="btnSessionExtend" type="button" class="btn btn-primary">Stay Signed In</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
   <script type="module" src="./assets/admin-app.js"></script>
 </body>
 </html>

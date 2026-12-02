@@ -223,24 +223,12 @@ fun LeadStatusBadge(
 ) {
     val semantic = LocalFlmsColors.current
     val (bg, fg) = when (status) {
-        LeadStatus.NEW -> semantic.infoBg to semantic.infoFg
-        LeadStatus.CONTACTED, LeadStatus.INTERESTED -> semantic.skyBg to semantic.skyFg
-        LeadStatus.UNDERWRITING -> semantic.infoBg to semantic.infoFg
-        LeadStatus.DOCUMENTS -> semantic.warningBg to semantic.warningFg
-        LeadStatus.APPROVED, LeadStatus.DISBURSED -> semantic.successBg to semantic.successFg
+        LeadStatus.OPEN -> semantic.infoBg to semantic.infoFg
+        LeadStatus.PENDING -> semantic.warningBg to semantic.warningFg
+        LeadStatus.APPROVED -> semantic.successBg to semantic.successFg
         LeadStatus.REJECTED -> semantic.dangerBg to semantic.dangerFg
     }
-    val label = when (status) {
-        LeadStatus.NEW -> "New"
-        LeadStatus.CONTACTED -> "Contacted"
-        LeadStatus.INTERESTED -> "Interested"
-        LeadStatus.DOCUMENTS -> "Document pending"
-        LeadStatus.UNDERWRITING -> "Underwriting"
-        LeadStatus.APPROVED -> "Approved"
-        LeadStatus.DISBURSED -> "Disbursed"
-        LeadStatus.REJECTED -> "Rejected"
-    }
-    StatusPill(text = label, bg = bg, fg = fg, modifier = modifier)
+    StatusPill(text = status.label, bg = bg, fg = fg, modifier = modifier)
 }
 
 @Composable
@@ -255,6 +243,7 @@ fun TaskTypeBadge(
         TaskType.VISIT -> semantic.skyBg to semantic.skyFg
         TaskType.KYC -> semantic.successBg to semantic.successFg
         TaskType.SYNC -> semantic.warningBg to semantic.warningFg
+        TaskType.GENERAL -> semantic.infoBg to semantic.infoFg
     }
     StatusPill(text = type.label, bg = bg, fg = fg, modifier = modifier)
 }

@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-@Ignore("Robolectric android-all-instrumented SDK download rate-limited (HTTP 429) on Maven Central in this environment")
+@Ignore("Robolectric android-all-instrumented SDK download fails in this environment (MavenArtifactFetcher HttpURLConnection IOException / HTTP 429)")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {

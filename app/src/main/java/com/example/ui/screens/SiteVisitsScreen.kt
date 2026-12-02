@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,14 +23,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccessTime
-import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.WhereToVote
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,7 +43,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.example.data.model.AttendanceRecord
 import com.example.data.model.Lead
 import com.example.data.model.LeadStatus
 import com.example.data.model.SiteVisitLog
@@ -57,7 +53,6 @@ import com.example.ui.components.FlmsDropdownField
 import com.example.ui.components.FlmsEmptyState
 import com.example.ui.components.FlmsHeaderContainer
 import com.example.ui.components.FlmsLabeledTextField
-import com.example.ui.components.FlmsOutlinedButton
 import com.example.ui.components.FlmsPrimaryButton
 import com.example.ui.components.LeadStatusBadge
 import com.example.ui.components.SiteVisitsMapPanel
@@ -70,78 +65,55 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class GpsPendingAction {
-    SHIFT_CHECK_IN,
-    SHIFT_CHECK_OUT,
-    SITE_VISIT
-}
-
 @Composable
-fun AttendanceScreen(
-    todayAttendance: AttendanceRecord?,
-    attendanceHistory: List<AttendanceRecord>,
+fun SiteVisitsScreen(
     siteVisits: List<SiteVisitLog>,
     leadsState: UiState<List<Lead>>,
     onBack: () -> Unit,
-    onCheckInShift: (Double, Double, Double?, String) -> Unit,
-    onCheckOutShift: (AttendanceRecord, Double, Double, String) -> Unit,
     onLogSiteVisit: (Lead, Double, Double, Double?, String, () -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val semantic = LocalFlmsColors.current
     val allLeads = (leadsState as? UiState.Success)?.data.orEmpty()
-    val leads = allLeads
-        .filter { !it.status.equals(LeadStatus.REJECTED.code, ignoreCase = true) }
+    val eligibleLeads = remember(allLeads) {
+        allLeads.filter { LeadStatus.fromCode(it.status) != LeadStatus.REJECTED }
+    }
 
-    var selectedLeadLabel by remember(leads) {
-        mutableStateOf(leads.firstOrNull()?.let { "${it.customerName} (${it.leadNumber})" }.orEmpty())
+    var selectedLeadLabel by remember(eligibleLeads) {
+        mutableStateOf(eligibleLeads.firstOrNull()?.let { "${it.customerName} (${it.leadNumber})" }.orEmpty())
     }
     var visitNotes by remember { mutableStateOf("") }
     var isLocating by remember { mutableStateOf(false) }
     var locationError by remember { mutableStateOf<String?>(null) }
-    var pendingAction by remember { mutableStateOf<GpsPendingAction?>(null) }
 
     BackHandler { onBack() }
 
-    fun executeGpsAction(action: GpsPendingAction) {
+    fun captureGpsAndLogSiteVisit() {
+        val targetLead = eligibleLeads.firstOrNull { "${it.customerName} (${it.leadNumber})" == selectedLeadLabel }
+        if (targetLead == null) {
+            locationError = "Select a customer lead before logging a site visit."
+            return
+        }
         isLocating = true
         locationError = null
         scope.launch {
             LocationHelper.fetchCurrentLocation(context)
                 .onSuccess { gps ->
                     isLocating = false
-                    val coordsLabel = "%.5f, %.5f (±%.0fm)".format(gps.latitude, gps.longitude, gps.accuracyMeters)
-                    when (action) {
-                        GpsPendingAction.SHIFT_CHECK_IN -> {
-                            onCheckInShift(gps.latitude, gps.longitude, gps.accuracyMeters, coordsLabel)
-                        }
-                        GpsPendingAction.SHIFT_CHECK_OUT -> {
-                            todayAttendance?.let { rec ->
-                                onCheckOutShift(rec, gps.latitude, gps.longitude, coordsLabel)
-                            }
-                        }
-                        GpsPendingAction.SITE_VISIT -> {
-                            val targetLead = leads.firstOrNull { "${it.customerName} (${it.leadNumber})" == selectedLeadLabel }
-                            if (targetLead != null) {
-                                onLogSiteVisit(
-                                    targetLead,
-                                    gps.latitude,
-                                    gps.longitude,
-                                    gps.accuracyMeters,
-                                    visitNotes.ifBlank { "Geo-tagged field verification visit" }
-                                ) {
-                                    visitNotes = ""
-                                }
-                            } else {
-                                locationError = "Select a lead for site visit check-in."
-                            }
-                        }
+                    onLogSiteVisit(
+                        targetLead,
+                        gps.latitude,
+                        gps.longitude,
+                        gps.accuracyMeters,
+                        visitNotes.ifBlank { "Geo-tagged customer site verification visit" }
+                    ) {
+                        visitNotes = ""
                     }
                 }
                 .onFailure { err ->
                     isLocating = false
-                    locationError = err.localizedMessage ?: "Unable to capture GPS location."
+                    locationError = err.localizedMessage ?: "Unable to capture GPS coordinates."
                 }
         }
     }
@@ -151,22 +123,19 @@ fun AttendanceScreen(
     ) { perms ->
         val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        val action = pendingAction
-        pendingAction = null
-        if (granted && action != null) {
-            executeGpsAction(action)
+        if (granted) {
+            captureGpsAndLogSiteVisit()
         } else {
-            locationError = "Location permission is required for GPS-verified check-in."
+            locationError = "Location permission is required for GPS-verified site visits."
         }
     }
 
-    fun requestAndRun(action: GpsPendingAction) {
+    fun requestLocationAndLogVisit() {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (fine || coarse) {
-            executeGpsAction(action)
+            captureGpsAndLogSiteVisit()
         } else {
-            pendingAction = action
             permissionLauncher.launch(
                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
             )
@@ -174,12 +143,13 @@ fun AttendanceScreen(
     }
 
     val todayLabel = remember { SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault()).format(Date()) }
-    val timeFmt = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .imePadding()
+            .testTag("site_visits_screen"),
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
         item {
@@ -194,7 +164,7 @@ fun AttendanceScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "Field attendance",
+                                text = "Customer site visits",
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = semantic.onHeader
                             )
@@ -207,11 +177,7 @@ fun AttendanceScreen(
                     }
 
                     StatusPill(
-                        text = when (todayAttendance?.status) {
-                            "CHECKED_IN" -> "On shift"
-                            "CHECKED_OUT" -> "Checked out"
-                            else -> "Off duty"
-                        },
+                        text = "${siteVisits.size} logged",
                         bg = semantic.headerGlass,
                         fg = semantic.onHeader
                     )
@@ -219,7 +185,6 @@ fun AttendanceScreen(
             }
         }
 
-        // Daily Shift Card
         item {
             Spacer(modifier = Modifier.height(14.dp))
             FlmsCard(
@@ -231,30 +196,24 @@ fun AttendanceScreen(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(semantic.infoBg),
+                            .background(semantic.successBg),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.AccessTime,
-                            contentDescription = null,
-                            tint = semantic.infoFg
+                            imageVector = Icons.Outlined.WhereToVote,
+                            contentDescription = "Customer site visit",
+                            tint = semantic.successFg
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column {
                         Text(
-                            text = "Daily shift check-in",
+                            text = "GPS site visit check-in",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        val checkInTime = todayAttendance?.checkInAt?.toDate()?.let { timeFmt.format(it) }
-                        val checkOutTime = todayAttendance?.checkOutAt?.toDate()?.let { timeFmt.format(it) }
                         Text(
-                            text = when (todayAttendance?.status) {
-                                "CHECKED_IN" -> "Checked in at ${checkInTime ?: "today"} · ${todayAttendance.visitCount} site visit(s)"
-                                "CHECKED_OUT" -> "Shift: ${checkInTime ?: "--"} to ${checkOutTime ?: "--"} · ${todayAttendance.visitCount} visit(s)"
-                                else -> "Capture GPS to start today's field shift"
-                            },
+                            text = "Verifies distance from customer business coordinates",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -272,83 +231,9 @@ fun AttendanceScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                if (isLocating) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Capturing GPS coordinates...", style = MaterialTheme.typography.bodyMedium)
-                    }
-                } else {
-                    when (todayAttendance?.status) {
-                        null -> FlmsPrimaryButton(
-                            text = "Check in shift (GPS)",
-                            icon = Icons.Outlined.LocationOn,
-                            onClick = { requestAndRun(GpsPendingAction.SHIFT_CHECK_IN) },
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "shift_check_in_button"
-                        )
-                        "CHECKED_IN" -> FlmsOutlinedButton(
-                            text = "Check out shift (GPS)",
-                            icon = Icons.Outlined.LocationOn,
-                            onClick = { requestAndRun(GpsPendingAction.SHIFT_CHECK_OUT) },
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "shift_check_out_button"
-                        )
-                        else -> StatusPill(
-                            text = "Today's attendance recorded",
-                            bg = semantic.successBg,
-                            fg = semantic.successFg
-                        )
-                    }
-                }
-            }
-        }
-
-        // Geo-tagged Site Visit Check-In Card
-        item {
-            Spacer(modifier = Modifier.height(14.dp))
-            FlmsCard(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                cornerRadius = 20.dp
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(semantic.successBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.WhereToVote,
-                            contentDescription = null,
-                            tint = semantic.successFg
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "Customer site visit check-in",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Verifies distance from lead business coordinates",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                if (leads.isEmpty()) {
+                if (eligibleLeads.isEmpty()) {
                     Text(
-                        text = "Create or receive an assigned lead to log a site visit.",
+                        text = "Create or receive an active lead to log a customer site visit.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -357,26 +242,40 @@ fun AttendanceScreen(
                         label = "Select customer lead",
                         selectedValue = selectedLeadLabel,
                         placeholder = "Choose lead",
-                        options = leads.map { "${it.customerName} (${it.leadNumber})" },
-                        onOptionSelected = { selectedLeadLabel = it }
+                        options = eligibleLeads.map { "${it.customerName} (${it.leadNumber})" },
+                        onOptionSelected = { selectedLeadLabel = it },
+                        testTag = "site_visit_lead_dropdown"
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     FlmsLabeledTextField(
                         label = "Site observation notes",
                         value = visitNotes,
                         onValueChange = { visitNotes = it },
-                        placeholder = "Shop open, stock verified, customer met...",
+                        placeholder = "Premises open, stock verified, owner met...",
                         testTag = "site_visit_notes_input"
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    FlmsPrimaryButton(
-                        text = "Log site visit (GPS)",
-                        icon = Icons.Outlined.WhereToVote,
-                        enabled = !isLocating && selectedLeadLabel.isNotBlank(),
-                        onClick = { requestAndRun(GpsPendingAction.SITE_VISIT) },
-                        modifier = Modifier.fillMaxWidth(),
-                        testTag = "site_visit_checkin_button"
-                    )
+
+                    if (isLocating) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("Capturing GPS coordinates...", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    } else {
+                        FlmsPrimaryButton(
+                            text = "Log site visit (GPS)",
+                            icon = Icons.Outlined.WhereToVote,
+                            enabled = selectedLeadLabel.isNotBlank(),
+                            onClick = { requestLocationAndLogVisit() },
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "site_visit_checkin_button"
+                        )
+                    }
                 }
             }
         }
@@ -407,7 +306,7 @@ fun AttendanceScreen(
                 )
             }
         } else {
-            items(siteVisits.take(15), key = { it.id }) { visit ->
+            items(siteVisits.take(20), key = { it.id }) { visit ->
                 val timeStr = visit.checkedInAt?.toDate()?.let {
                     SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(it)
                 } ?: "Just now"
@@ -451,42 +350,6 @@ fun AttendanceScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                }
-            }
-        }
-
-        if (attendanceHistory.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Shift history",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp)
-                )
-            }
-            items(attendanceHistory.take(10), key = { it.id }) { rec ->
-                FlmsCard(
-                    cornerRadius = 16.dp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(rec.dateKey, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = "${rec.branchName} · ${rec.visitCount} visit(s)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        StatusPill(
-                            text = if (rec.status == "CHECKED_OUT") "Completed" else "Checked in",
-                            bg = if (rec.status == "CHECKED_OUT") semantic.successBg else semantic.infoBg,
-                            fg = if (rec.status == "CHECKED_OUT") semantic.successFg else semantic.infoFg
-                        )
-                    }
                 }
             }
         }

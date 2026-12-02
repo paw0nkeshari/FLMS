@@ -2,1882 +2,560 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
   <title>FLMS — Field &amp; Corporate Web App</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <!-- GitHub Pages Single Page Application (SPA) Path Restoration -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../shared/flms-theme.css" />
   <script>
-    (function(l) {
-      if (l.search[1] === '/' ) {
-        var decoded = l.search.slice(1).split('&').map(function(s) { 
-          return s.replace(/~and~/g, '&');
-        }).join('?');
-        window.history.replaceState(null, null,
-            l.pathname.slice(0, -1) + decoded + l.hash
-        );
+    (function (l) {
+      if (l.search[1] === "/") {
+        var decoded = l.search.slice(1).split("&").map(function (s) {
+          return s.replace(/~and~/g, "&");
+        }).join("?");
+        window.history.replaceState(null, null, l.pathname.slice(0, -1) + decoded + l.hash);
       }
     }(window.location));
   </script>
   <style>
-    :root {
-      --brand-purple: #561599;
-      --brand-purple-hover: #45107a;
-      --brand-purple-light: #F4EBFD;
-      --brand-orange: #ED5B00;
-      --brand-orange-hover: #D04F00;
-      --brand-orange-soft: #FFE6D5;
-      --brand-terracotta: #D87333;
-      --brand-peach: #E68F55;
-      --brand-white: #FFFFFF;
-      --bg-main: #F7F5FC;
-      --bg-card: #FFFFFF;
-      --text-primary: #1F1235;
-      --text-muted: #6B7280;
-      --border-soft: #E9D5FF;
-      --border-light: #F1E8FC;
-      --success-bg: #E6F4EA;
-      --success-fg: #137333;
-      --danger-bg: #FCE8E6;
-      --danger-fg: #C5221F;
-      --info-bg: #E8F0FE;
-      --info-fg: #1967D2;
-      --warning-bg: #FEF3C7;
-      --warning-fg: #D97706;
-    }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Plus Jakarta Sans', sans-serif; }
-    body { background: var(--bg-main); color: var(--text-primary); min-height: 100vh; display: flex; flex-direction: column; -webkit-tap-highlight-color: transparent; }
-
-    /* Top Bar */
-    .topbar {
-      background: linear-gradient(135deg, var(--brand-purple) 0%, #3B0D6A 100%);
-      color: var(--brand-white);
-      padding: 14px 20px;
-      box-shadow: 0 4px 20px rgba(86, 21, 153, 0.18);
-      position: sticky;
-      top: 0;
-      z-index: 40;
-    }
-    .topbar-inner {
-      max-width: 1360px;
-      margin: 0 auto;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .brand-badge {
-      width: 44px;
-      height: 44px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, var(--brand-orange), var(--brand-terracotta));
-      display: grid;
-      place-items: center;
-      font-weight: 800;
-      font-size: 16px;
-      color: var(--brand-white);
-      box-shadow: 0 4px 12px rgba(237, 91, 0, 0.35);
-      flex-shrink: 0;
-    }
-    .brand h1 { font-size: 18px; font-weight: 800; letter-spacing: -0.3px; line-height: 1.2; }
-    .brand p { font-size: 11.5px; color: rgba(255, 255, 255, 0.85); margin-top: 2px; }
-
-    .auth-controls {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .pill {
-      background: rgba(255, 255, 255, 0.18);
-      border: 1px solid rgba(255, 255, 255, 0.28);
-      color: var(--brand-white);
-      padding: 6px 14px;
-      border-radius: 999px;
-      font-size: 12.5px;
-      font-weight: 600;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .pill.offline { background: var(--brand-orange); border-color: var(--brand-orange-soft); }
-
-    /* Buttons */
-    .btn {
-      border: none;
-      border-radius: 12px;
-      padding: 10px 18px;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      transition: transform 0.1s ease, opacity 0.15s ease, background-color 0.15s ease;
-    }
-    .btn:active { transform: scale(0.98); }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
-    .btn-primary { background: var(--brand-purple); color: var(--brand-white); }
-    .btn-primary:hover { background: var(--brand-purple-hover); }
-    .btn-orange { background: var(--brand-orange); color: var(--brand-white); box-shadow: 0 4px 12px rgba(237, 91, 0, 0.28); }
-    .btn-orange:hover { background: var(--brand-orange-hover); }
-    .btn-ghost { background: rgba(255, 255, 255, 0.16); color: var(--brand-white); border: 1px solid rgba(255, 255, 255, 0.35); }
-    .btn-ghost:hover { background: rgba(255, 255, 255, 0.25); }
-    .btn-outline { background: var(--brand-white); color: var(--brand-purple); border: 1.5px solid var(--border-soft); }
-    .btn-outline:hover { background: var(--brand-purple-light); }
-    .btn-danger { background: var(--danger-bg); color: var(--danger-fg); }
-    .btn-success { background: var(--success-bg); color: var(--success-fg); }
-    .btn-sm { padding: 6px 12px; font-size: 12px; border-radius: 9px; }
-
-    /* Layout & Container */
-    .container {
-      max-width: 1360px;
-      margin: 0 auto;
-      padding: 22px 20px 60px;
-      flex: 1;
-      width: 100%;
-    }
-
-    /* Login Card */
-    .login-card {
-      max-width: 500px;
-      margin: 50px auto;
-      background: var(--bg-card);
-      border: 1px solid var(--border-soft);
-      border-radius: 24px;
-      padding: 38px 32px;
-      text-align: center;
-      box-shadow: 0 18px 45px rgba(86, 21, 153, 0.09);
-    }
-    .login-card h2 { color: var(--brand-purple); font-size: 23px; margin-bottom: 8px; font-weight: 800; }
-    .login-card p { color: var(--text-muted); font-size: 14px; line-height: 1.55; margin-bottom: 24px; }
-
-    /* KPI Grid */
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 14px;
-      margin-bottom: 20px;
-    }
-    .kpi-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border-soft);
-      border-radius: 18px;
-      padding: 16px 18px;
-      border-top: 4px solid var(--brand-purple);
-      box-shadow: 0 4px 14px rgba(86, 21, 153, 0.04);
-    }
-    .kpi-card.orange { border-top-color: var(--brand-orange); }
-    .kpi-card.terracotta { border-top-color: var(--brand-terracotta); }
-    .kpi-label { font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; }
-    .kpi-value { font-size: 26px; font-weight: 800; color: var(--brand-purple); margin-top: 6px; }
-    .kpi-card.orange .kpi-value { color: var(--brand-orange); }
-
-    /* Navigation Tabs */
-    .tabs {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 18px;
-    }
-    .tab-btn {
-      padding: 10px 18px;
-      border-radius: 999px;
-      border: 1.5px solid var(--border-soft);
-      background: var(--brand-white);
-      color: var(--text-muted);
-      font-weight: 600;
-      cursor: pointer;
-      font-size: 13.5px;
-      transition: all 0.15s ease;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .tab-btn.active {
-      background: var(--brand-purple);
-      color: var(--brand-white);
-      border-color: var(--brand-purple);
-      box-shadow: 0 4px 12px rgba(86, 21, 153, 0.25);
-    }
-
-    /* Panels & Tables */
-    .panel {
-      background: var(--bg-card);
-      border: 1px solid var(--border-soft);
-      border-radius: 20px;
-      padding: 22px;
-      box-shadow: 0 6px 20px rgba(86, 21, 153, 0.04);
-      margin-bottom: 20px;
-    }
-    .toolbar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 16px;
-      flex-wrap: wrap;
-    }
-    .input, .select {
-      border: 1.5px solid var(--border-soft);
-      border-radius: 12px;
-      padding: 10px 14px;
-      font-size: 14px;
-      outline: none;
-      background: #FCF9FF;
-      color: var(--text-primary);
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
-    }
-    .input:focus, .select:focus {
-      border-color: var(--brand-purple);
-      background: #FFFFFF;
-      box-shadow: 0 0 0 3px rgba(86, 21, 153, 0.1);
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13.5px;
-      text-align: left;
-    }
-    th {
-      background: #FBF7FF;
-      color: var(--brand-purple);
-      font-weight: 700;
-      padding: 12px 14px;
-      border-bottom: 2px solid var(--border-soft);
-      white-space: nowrap;
-    }
-    td {
-      padding: 12px 14px;
-      border-bottom: 1px solid var(--border-soft);
-      color: var(--text-primary);
-    }
-    tr:hover td { background: #FCF9FF; }
-
-    /* Badges */
-    .badge {
-      display: inline-block;
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 11.5px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.3px;
-    }
-    .badge.NEW { background: #EDE9FE; color: #561599; }
-    .badge.CONTACTED { background: #F3E8FF; color: #7C3AED; }
-    .badge.INTERESTED { background: #E0F2FE; color: #0284C7; }
-    .badge.DOCUMENTS { background: #FFF1E8; color: #ED5B00; }
-    .badge.UNDERWRITING { background: #FEF3C7; color: #D97706; }
-    .badge.APPROVED, .badge.VERIFIED, .badge.CHECKED_IN { background: #E6F4EA; color: #137333; }
-    .badge.DISBURSED { background: #DCFCE7; color: #166534; }
-    .badge.REJECTED, .badge.CHECKED_OUT { background: #FCE8E6; color: #C5221F; }
-    .badge.PENDING { background: #FEF3C7; color: #B45309; }
-
-    /* Modals & Drawers */
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(20, 10, 40, 0.62);
-      backdrop-filter: blur(4px);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-      z-index: 50;
-    }
-    .modal-backdrop.open { display: flex; }
-    .modal {
-      background: var(--brand-white);
-      border-radius: 22px;
-      max-width: 780px;
-      width: 100%;
-      max-height: 90vh;
-      overflow-y: auto;
-      padding: 24px 26px;
-      border-top: 6px solid var(--brand-orange);
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
-    }
-    .modal-lg { max-width: 920px; }
-
-    /* Camera Capture Box */
-    .camera-card {
-      background: #FDFBFF;
-      border: 1.5px dashed var(--border-soft);
-      border-radius: 16px;
-      padding: 18px;
-      margin-top: 14px;
-      text-align: center;
-    }
-    .doc-preview-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-      gap: 12px;
-      margin-top: 14px;
-    }
-    .doc-preview-item {
-      position: relative;
-      background: #FFFFFF;
-      border: 1px solid var(--border-soft);
-      border-radius: 12px;
-      padding: 8px;
-      text-align: center;
-    }
-    .doc-preview-item img {
-      width: 100%;
-      height: 90px;
-      object-fit: cover;
-      border-radius: 8px;
-      background: #E5E7EB;
-    }
-    .doc-preview-tag {
-      font-size: 11px;
-      font-weight: 700;
-      color: var(--brand-purple);
-      margin-top: 4px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .btn-remove-doc {
-      position: absolute;
-      top: 4px;
-      right: 4px;
-      background: rgba(220, 38, 38, 0.85);
-      color: #fff;
-      border: none;
-      border-radius: 50%;
-      width: 22px;
-      height: 22px;
-      font-size: 12px;
-      cursor: pointer;
-      display: grid;
-      place-items: center;
-    }
-
-    /* Toast */
-    .toast {
-      position: fixed;
-      bottom: 24px;
-      right: 24px;
-      background: var(--brand-purple);
-      color: var(--brand-white);
-      padding: 12px 20px;
-      border-radius: 14px;
-      border-left: 5px solid var(--brand-orange);
-      font-size: 14px;
-      font-weight: 600;
-      display: none;
-      z-index: 99;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.22);
-    }
-
-    .hidden { display: none !important; }
-
-    @media (max-width: 768px) {
-      .topbar-inner { flex-direction: column; align-items: flex-start; }
-      .auth-controls { width: 100%; justify-content: space-between; }
-      .container { padding: 14px 12px 50px; }
-      .panel { padding: 16px; }
-      .modal { padding: 18px 16px; }
-    }
+    .camera-card { background: var(--bg-subtle); border: 1.5px dashed var(--border-strong); border-radius: 14px; padding: 16px; margin-top: 12px; }
+    .doc-preview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 12px; }
+    .doc-preview-item { position: relative; background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 8px; text-align: center; }
+    .doc-preview-item img { width: 100%; height: 92px; object-fit: cover; border-radius: 8px; background: #ece8f4; cursor: pointer; }
+    .doc-preview-tag { font-size: 11px; font-weight: 700; color: var(--brand-purple); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .btn-remove-doc { position: absolute; top: 4px; right: 4px; background: var(--danger-fg); color: #fff; border: none; border-radius: 50%; width: 22px; height: 22px; cursor: pointer; font-weight: 700; }
   </style>
 </head>
 <body>
 
-  <!-- Top Bar -->
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand">
-        <div class="brand-badge">FLMS</div>
+  <!-- ENTERPRISE STAFF LOGIN SHELL (Admin-Provisioned Login ID + Password Only) -->
+  <section id="loginShell" class="login-shell">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-mark">FLMS</div>
         <div>
-          <h1>Field &amp; Corporate Web App</h1>
-          <p>Direct Firebase Backend · Camera KYC · Atomic Leads · Geo-Attendance</p>
+          <h1 style="font-size:20px;font-weight:800;color:var(--brand-purple-dark);">FLMS Staff &amp; Corporate</h1>
+          <p style="font-size:12.5px;color:var(--text-muted);">Field Lead Pipeline · Camera KYC · Tasks</p>
         </div>
       </div>
-      <div class="auth-controls">
-        <span id="connPill" class="pill hidden">Online</span>
-        <span id="userPill" class="pill hidden">Signed out</span>
-        <button id="btnSignOut" class="btn btn-ghost btn-sm hidden">Sign Out</button>
+
+      <form id="staffPasswordLoginForm" style="display:flex;flex-direction:column;gap:12px;">
+        <div>
+          <label class="field-label" for="staffLoginIdentifier">FLMS Login ID *</label>
+          <input id="staffLoginIdentifier" class="input" type="text" autocomplete="username" placeholder="e.g., rahul.rm" required />
+        </div>
+        <div>
+          <label class="field-label" for="staffLoginPassword">Password *</label>
+          <div class="password-wrap">
+            <input id="staffLoginPassword" class="input" type="password" autocomplete="current-password" placeholder="Enter your password" required />
+            <button id="btnToggleStaffPw" type="button" class="password-toggle-btn">Show</button>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <button id="btnForgotStaffPw" type="button" style="background:none;border:none;color:var(--brand-purple);font:inherit;font-size:12px;font-weight:700;cursor:pointer;">Forgot Password?</button>
+          <span style="font-size:11px;color:var(--text-muted);">5-min auto sign-out</span>
+        </div>
+        <button id="btnStaffPasswordSignIn" type="submit" class="btn btn-primary" style="width:100%;height:44px;font-size:14px;">
+          Sign In
+        </button>
+      </form>
+
+      <div class="info-banner" style="margin-top:14px;font-size:12px;">
+        Sign in with the FLMS Login ID and temporary password provisioned by your Administrator. First-time temporary passwords expire in 24 hours and must be changed immediately.
       </div>
+
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-muted);">
+        <span>Shared DB: <code>ai-studio-android-flms...</code></span>
+        <a href="../admin/" style="color:var(--brand-purple);font-weight:700;text-decoration:none;">Admin Panel &rarr;</a>
+      </div>
+      <div id="authInfo" class="info-banner hidden"></div>
+      <div id="authError" class="error-banner hidden"></div>
     </div>
-  </header>
+  </section>
 
-  <main class="container">
-    <!-- Login View -->
-    <section id="loginView" class="login-card">
-      <div style="width:68px;height:68px;margin:0 auto 16px;border-radius:20px;background:linear-gradient(135deg,var(--brand-purple),var(--brand-orange));display:grid;place-items:center;color:#fff;font-weight:800;font-size:22px;box-shadow:0 8px 24px rgba(86,21,153,0.25);">
-        FLMS
-      </div>
-      <h2>FLMS Web Portal</h2>
-      <p>
-        Sign in with your Google account to access your assigned loan leads, capture instant KYC photos using your device camera, calculate eligibility, and record GPS attendance.
-      </p>
-      <button id="btnGoogleSignIn" class="btn btn-orange" style="width:100%;padding:13px;font-size:15px;">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"/></svg>
-        Sign in with Google
-      </button>
-      <div id="authDomainNotice" style="margin-top:16px;background:#FEF3C7;border:1px solid #FDE68A;border-radius:12px;padding:10px;font-size:12px;color:#92400E;text-align:left;">
-        <strong>First-time GitHub Pages Setup:</strong> Ensure <code>paw0nkeshari.github.io</code> is added to <strong>Firebase Console &gt; Authentication &gt; Settings &gt; Authorized domains</strong>.
-      </div>
-      <p id="authError" style="color:#B91C1C;margin-top:14px;margin-bottom:0;font-size:13px;" class="hidden"></p>
-    </section>
-
-    <!-- Authenticated App View -->
-    <section id="appView" class="hidden">
-      <!-- KPI Overview Cards -->
-      <div class="kpi-grid">
-        <div class="kpi-card">
-          <div class="kpi-label">Active Leads</div>
-          <div id="kpiMyLeads" class="kpi-value">0</div>
-        </div>
-        <div class="kpi-card orange">
-          <div class="kpi-label">Docs / Verification</div>
-          <div id="kpiPending" class="kpi-value">0</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Approved Pipeline</div>
-          <div id="kpiApproved" class="kpi-value">0</div>
-        </div>
-        <div class="kpi-card terracotta">
-          <div class="kpi-label">Disbursed Volume</div>
-          <div id="kpiVolume" class="kpi-value">₹0</div>
-        </div>
-      </div>
-
-      <!-- Navigation Tabs -->
-      <div class="tabs">
-        <button class="tab-btn active" data-tab="leadsTab">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
-          Leads &amp; Pipeline
-        </button>
-        <button class="tab-btn" data-tab="kycTab">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
-          KYC &amp; Photos Desk
-        </button>
-        <button class="tab-btn" data-tab="calculatorsTab">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"></rect><line x1="8" y1="6" x2="16" y2="6"></line><line x1="16" y1="14" x2="16" y2="18"></line><path d="M16 10h.01"></path><path d="M12 10h.01"></path><path d="M8 10h.01"></path><path d="M12 14h.01"></path><path d="M8 14h.01"></path><path d="M12 18h.01"></path><path d="M8 18h.01"></path></svg>
-          Loan Calculators
-        </button>
-        <button class="tab-btn" data-tab="attendanceTab">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-          Shift Attendance &amp; GPS
-        </button>
-        <button class="tab-btn" data-tab="profileTab">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-          Officer Profile
-        </button>
-      </div>
-
-      <!-- TAB 1: LEADS & PIPELINE -->
-      <div id="leadsTab" class="panel tab-panel">
-        <div class="toolbar">
-          <div style="display:flex;gap:10px;flex-wrap:wrap;flex:1;">
-            <input id="leadSearch" class="input" style="min-width:240px;flex:1;" placeholder="Search lead #, customer, mobile, or PAN..." />
-            <select id="leadStatusFilter" class="select">
-              <option value="ALL">All Pipeline Stages</option>
-              <option value="NEW">New Lead</option>
-              <option value="CONTACTED">Contacted</option>
-              <option value="INTERESTED">Interested</option>
-              <option value="DOCUMENTS">Documents Pending</option>
-              <option value="UNDERWRITING">Underwriting</option>
-              <option value="APPROVED">Approved</option>
-              <option value="DISBURSED">Disbursed</option>
-              <option value="REJECTED">Rejected</option>
-            </select>
-            <select id="leadScopeFilter" class="select hidden">
-              <option value="MY">My Leads Only</option>
-              <option value="BRANCH">All Branch Leads</option>
-            </select>
+  <!-- AUTHENTICATED STAFF ENTERPRISE LAYOUT -->
+  <div id="staffShell" class="enterprise-layout hidden">
+    <aside id="sidebarNav" class="sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-brand-group">
+          <div class="brand-mark" style="width:36px;height:36px;font-size:12.5px;">FLMS</div>
+          <div class="brand-text">
+            <div style="font-weight:800;font-size:14px;line-height:1.2;">FLMS Staff</div>
+            <div style="font-size:11px;opacity:0.75;">Corporate Workspace</div>
           </div>
-          <button id="btnNewLead" class="btn btn-orange">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-            New Lead (with Camera)
-          </button>
         </div>
-
-        <div style="overflow-x:auto;">
-          <table>
-            <thead>
-              <tr>
-                <th>Lead #</th>
-                <th>Customer / Mobile</th>
-                <th>Product &amp; Amount</th>
-                <th>Branch &amp; Area</th>
-                <th>Officer</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody id="leadsTableBody"></tbody>
-          </table>
-        </div>
+        <button id="btnToggleSidebar" type="button" class="sidebar-collapse-btn" title="Collapse or expand navigation">&#9776;</button>
       </div>
 
-      <!-- TAB 2: KYC & PHOTOS DESK -->
-      <div id="kycTab" class="panel tab-panel hidden">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:12px;">
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">Sales &amp; Pipeline</div>
+        <button class="nav-item active" data-section="leads">
+          <span class="nav-item-inner"><span class="nav-icon">&#9733;</span><span class="nav-label">Leads &amp; Pipeline</span></span>
+          <span id="navMyLeadsCount" class="nav-count">0</span>
+        </button>
+        <button class="nav-item" data-section="kyc">
+          <span class="nav-item-inner"><span class="nav-icon">&#10003;</span><span class="nav-label">KYC &amp; Photos Desk</span></span>
+        </button>
+        <button class="nav-item" data-section="tasks">
+          <span class="nav-item-inner"><span class="nav-icon">&#9745;</span><span class="nav-label">Tasks &amp; Follow-ups</span></span>
+          <span id="navTasksCount" class="nav-count">0</span>
+        </button>
+
+        <div class="nav-section-label">Field Operations</div>
+        <button class="nav-item" data-section="visits">
+          <span class="nav-item-inner"><span class="nav-icon">&#9906;</span><span class="nav-label">Lead Site Visits</span></span>
+        </button>
+        <button class="nav-item" data-section="calculators">
+          <span class="nav-item-inner"><span class="nav-icon">&#9638;</span><span class="nav-label">Loan Calculators</span></span>
+        </button>
+        <button class="nav-item" data-section="alerts">
+          <span class="nav-item-inner"><span class="nav-icon">&#9888;</span><span class="nav-label">Alerts &amp; Overdue</span></span>
+          <span id="navAlertsCount" class="nav-count">0</span>
+        </button>
+
+        <div class="nav-section-label">Account &amp; Governance</div>
+        <button class="nav-item" data-section="profile">
+          <span class="nav-item-inner"><span class="nav-icon">&#9823;</span><span class="nav-label">My Profile &amp; Security</span></span>
+        </button>
+        <a id="sidebarAdminLink" href="../admin/" class="nav-item hidden" style="text-decoration:none;">
+          <span class="nav-item-inner"><span class="nav-icon">&#9881;</span><span class="nav-label">Admin Control Panel</span></span>
+        </a>
+      </nav>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btnMobileMenu" type="button" class="btn btn-outline btn-sm mobile-menu-btn">Menu</button>
           <div>
-            <h3 style="color:var(--brand-purple);">KYC Document &amp; Photo Verification Desk</h3>
-            <p style="font-size:13px;color:var(--text-muted);">Review live photos, PAN cards, and Aadhaar documents captured by field officers.</p>
-          </div>
-          <select id="kycFilterStatus" class="select">
-            <option value="ALL">All Review Statuses</option>
-            <option value="PENDING" selected>Pending Verification</option>
-            <option value="VERIFIED">Verified / Approved</option>
-            <option value="REJECTED">Rejected</option>
-          </select>
-        </div>
-        <div id="kycGalleryGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px;"></div>
-      </div>
-
-      <!-- TAB 3: LOAN CALCULATORS -->
-      <div id="calculatorsTab" class="panel tab-panel hidden">
-        <h3 style="color:var(--brand-purple);margin-bottom:14px;">Instant Loan &amp; Eligibility Calculators</h3>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px;">
-          <!-- EMI Calc -->
-          <div style="background:#FBF7FF;border:1px solid var(--border-soft);border-radius:16px;padding:20px;">
-            <h4 style="color:var(--brand-purple);margin-bottom:12px;font-size:16px;">Standard EMI Calculator</h4>
-            <div style="margin-bottom:10px;">
-              <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Loan Amount (₹)</label>
-              <input id="calcLoanAmt" class="input" type="number" value="1000000" style="width:100%;margin-top:4px;" />
-            </div>
-            <div style="margin-bottom:10px;">
-              <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Interest Rate (% p.a.)</label>
-              <input id="calcRate" class="input" type="number" step="0.1" value="14.5" style="width:100%;margin-top:4px;" />
-            </div>
-            <div style="margin-bottom:14px;">
-              <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Tenure (Months)</label>
-              <input id="calcTenure" class="input" type="number" value="36" style="width:100%;margin-top:4px;" />
-            </div>
-            <button id="btnComputeEmi" class="btn btn-primary" style="width:100%;">Calculate Monthly EMI</button>
-            <div id="calcEmiResult" style="margin-top:14px;background:#fff;border:1px solid var(--border-soft);border-radius:12px;padding:12px;font-size:14px;line-height:1.6;">
-              Monthly EMI: <strong>₹34,420</strong><br>
-              Total Interest: <strong>₹2,39,120</strong><br>
-              Total Payment: <strong>₹12,39,120</strong>
-            </div>
-          </div>
-
-          <!-- FOIR Calc -->
-          <div style="background:#FFF7F2;border:1px solid var(--border-soft);border-radius:16px;padding:20px;">
-            <h4 style="color:var(--brand-orange);margin-bottom:12px;font-size:16px;">FOIR &amp; Eligibility Calculator</h4>
-            <div style="margin-bottom:10px;">
-              <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Net Monthly Income (₹)</label>
-              <input id="calcIncome" class="input" type="number" value="85000" style="width:100%;margin-top:4px;" />
-            </div>
-            <div style="margin-bottom:10px;">
-              <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Existing EMI Obligations (₹)</label>
-              <input id="calcObligations" class="input" type="number" value="12000" style="width:100%;margin-top:4px;" />
-            </div>
-            <div style="margin-bottom:14px;">
-              <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Target FOIR Limit (%)</label>
-              <input id="calcFoir" class="input" type="number" value="50" style="width:100%;margin-top:4px;" />
-            </div>
-            <button id="btnComputeFoir" class="btn btn-orange" style="width:100%;">Compute Loan Eligibility</button>
-            <div id="calcFoirResult" style="margin-top:14px;background:#fff;border:1px solid var(--border-soft);border-radius:12px;padding:12px;font-size:14px;line-height:1.6;">
-              Max Eligible EMI: <strong>₹30,500 / mo</strong><br>
-              FOIR Ratio: <strong>50%</strong>
-            </div>
+            <div id="topbarBreadcrumb" class="breadcrumbs">FLMS Staff / Leads &amp; Pipeline</div>
+            <h2 id="topbarSectionTitle">Leads &amp; Pipeline</h2>
           </div>
         </div>
-      </div>
+        <div class="topbar-right">
+          <input id="globalStaffSearch" class="topbar-search" placeholder="Search leads, customer, PAN, mobile..." />
+          <span id="connPill" class="status-pill">Live Sync</span>
+          <span id="sessionCountdownPill" class="status-pill" title="5-minute inactivity auto sign-out timer">Idle: 5:00</span>
+          <button id="btnStaffAlerts" type="button" class="btn btn-outline btn-sm">Alerts (<span id="staffAlertsCount">0</span>)</button>
+          <button id="btnStaffTopProfile" type="button" class="btn btn-outline btn-sm"><span id="userPill">Officer</span></button>
+          <a id="btnOpenAdminPortal" href="../admin/" class="btn btn-orange btn-sm hidden">Admin Panel</a>
+          <button id="btnSignOut" type="button" class="btn btn-danger btn-sm">Sign Out</button>
+        </div>
+      </header>
 
-      <!-- TAB 4: SHIFT ATTENDANCE & VISITS -->
-      <div id="attendanceTab" class="panel tab-panel hidden">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;flex-wrap:wrap;gap:12px;">
-          <div>
-            <h3 style="color:var(--brand-purple);margin-bottom:2px;">Daily Shift Attendance &amp; GPS Location</h3>
-            <p id="attStatusText" style="font-size:13.5px;color:var(--text-muted);">Checking shift status...</p>
+      <main class="content-wrap">
+        <section id="sec_leads" class="staff-section">
+          <div class="kpi-grid">
+            <div class="kpi-card"><div class="kpi-label">Active Leads</div><div id="kpiMyLeads" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Pending Leads</div><div id="kpiPending" class="kpi-val" style="color:var(--brand-orange);">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Approved Leads</div><div id="kpiApproved" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Disbursed Volume</div><div id="kpiVolume" class="kpi-val" style="color:var(--brand-terracotta);">₹0</div></div>
           </div>
-          <button id="btnToggleAttendance" class="btn btn-success">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a8 8 0 0 0-8 8c0 5.25 8 12 8 12s8-6.75 8-12a8 8 0 0 0-8-8z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-            Check In with GPS
-          </button>
-        </div>
 
-        <h4 style="color:var(--brand-purple);margin:20px 0 10px;font-size:15px;">Shift Logs</h4>
-        <div style="overflow-x:auto;">
-          <table>
-            <thead>
-              <tr>
-                <th>Date Key</th>
-                <th>Officer</th>
-                <th>Branch</th>
-                <th>Status</th>
-                <th>Check-In GPS</th>
-                <th>Check-Out GPS</th>
-              </tr>
-            </thead>
-            <tbody id="attendanceTableBody"></tbody>
-          </table>
+          <div class="panel-card">
+            <div class="toolbar">
+              <input id="leadSearch" class="input" style="flex:1;min-width:220px;" placeholder="Filter by lead #, customer, mobile, PAN, branch..." />
+              <select id="leadStatusFilter" class="select">
+                <option value="ALL">All 4 Lead Statuses</option>
+                <option value="OPEN">Open Lead</option>
+                <option value="PENDING">Pending Lead</option>
+                <option value="APPROVED">Approved Lead</option>
+                <option value="REJECTED">Rejected Lead</option>
+              </select>
+              <select id="leadScopeFilter" class="select hidden">
+                <option value="MY">My Leads Only</option>
+                <option value="BRANCH">Branch / Global Leads</option>
+              </select>
+              <button id="btnNewLead" type="button" class="btn btn-orange">+ New Lead (Camera)</button>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Lead #</th><th>Customer / Mobile</th><th>Product &amp; Amounts</th><th>Branch &amp; Geo</th><th>Officer</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody id="leadsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec_kyc" class="staff-section hidden">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3>KYC Document &amp; Photo Verification Desk</h3>
+                <p class="help-text">Review live applicant photos, PAN cards, Aadhaar, and business site verification photos.</p>
+              </div>
+              <select id="kycFilterStatus" style="width:auto;min-width:200px;">
+                <option value="ALL">All Lead Statuses</option>
+                <option value="PENDING" selected>Open &amp; Pending Leads</option>
+                <option value="VERIFIED">Approved Leads</option>
+                <option value="REJECTED">Rejected Leads</option>
+              </select>
+            </div>
+            <div id="kycGalleryGrid" class="grid-3"></div>
+          </div>
+        </section>
+
+        <section id="sec_tasks" class="staff-section hidden">
+          <div class="kpi-grid">
+            <div class="kpi-card"><div class="kpi-label">Total Tasks</div><div id="kpiTasksTotal" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Open / In Progress</div><div id="kpiTasksActive" class="kpi-val" style="color:var(--brand-orange);">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Completed</div><div id="kpiTasksDone" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Overdue</div><div id="kpiTasksOverdue" class="kpi-val" style="color:var(--danger-fg);">0</div></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3>Operational Tasks &amp; Follow-ups</h3>
+                <p class="help-text">Create, track, prioritize, complete, and reassign tasks synced live with Admin and Android.</p>
+              </div>
+              <button id="btnNewTask" type="button" class="btn btn-orange">+ Create Task</button>
+            </div>
+            <div class="toolbar">
+              <input id="taskSearch" class="input" style="flex:1;min-width:200px;" placeholder="Search task title, notes, assignee, branch..." />
+              <select id="taskStatusFilter">
+                <option value="ALL">All Statuses</option>
+                <option value="OPEN">OPEN</option>
+                <option value="IN_PROGRESS">IN_PROGRESS</option>
+                <option value="COMPLETED">COMPLETED</option>
+                <option value="OVERDUE">OVERDUE ONLY</option>
+              </select>
+              <select id="taskPriorityFilter">
+                <option value="ALL">All Priorities</option>
+                <option value="LOW">LOW</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="HIGH">HIGH</option>
+                <option value="URGENT">URGENT</option>
+              </select>
+              <select id="taskEmpFilter" class="hidden"></select>
+              <select id="taskBranchFilter" class="hidden"></select>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Task</th><th>Assignee &amp; Branch</th><th>Type</th><th>Priority</th><th>Due Date</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody id="tasksTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec_visits" class="staff-section hidden">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3>Customer Site Visit GPS Logger</h3>
+                <p class="help-text">Record verified customer business/residence field inspection coordinates linked to a loan lead.</p>
+              </div>
+            </div>
+            <div class="toolbar">
+              <select id="visitLeadSelect" style="min-width:250px;flex:1;"></select>
+              <input id="visitNotesInput" class="input" style="min-width:240px;flex:2;" placeholder="Site inspection notes (shop status, stock observed, applicant met)..." />
+              <button id="btnLogSiteVisit" type="button" class="btn btn-primary">Log Site Visit (GPS)</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Lead / Customer</th><th>GPS Coordinates</th><th>Visit Notes</th><th>Timestamp</th></tr></thead>
+                <tbody id="siteVisitsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec_calculators" class="staff-section hidden">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3>Loan EMI, FOIR &amp; Eligibility Calculators</h3>
+                <p class="help-text">Compute instant loan terms and attach estimates directly to a customer lead.</p>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <select id="calcAttachLeadSelect" style="width:auto;min-width:240px;"></select>
+                <button id="btnAttachCalcToLead" type="button" class="btn btn-primary btn-sm">Attach Estimate to Lead</button>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="panel-card" style="background:var(--bg-subtle);margin-bottom:0;">
+                <h4 style="color:var(--brand-purple-dark);margin-bottom:10px;">Standard EMI Calculator</h4>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <div><label class="field-label">Loan Amount (₹)</label><input id="calcLoanAmt" class="input" type="number" value="1000000" /></div>
+                  <div><label class="field-label">Interest Rate (% p.a.)</label><input id="calcRate" class="input" type="number" step="0.1" value="14.5" /></div>
+                  <div><label class="field-label">Tenure (Months)</label><input id="calcTenure" class="input" type="number" value="36" /></div>
+                  <button id="btnComputeEmi" type="button" class="btn btn-primary">Calculate Monthly EMI</button>
+                </div>
+                <div id="calcEmiResult" class="info-banner">Monthly EMI: <strong>₹34,420</strong> · Total Interest: <strong>₹2,39,120</strong></div>
+              </div>
+              <div class="panel-card" style="background:#FFF8F3;margin-bottom:0;">
+                <h4 style="color:var(--brand-orange);margin-bottom:10px;">FOIR &amp; Loan Eligibility Calculator</h4>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <div><label class="field-label">Net Monthly Income (₹)</label><input id="calcIncome" class="input" type="number" value="85000" /></div>
+                  <div><label class="field-label">Existing Monthly Obligations (₹)</label><input id="calcObligations" class="input" type="number" value="12000" /></div>
+                  <div><label class="field-label">Allowed FOIR Limit (%)</label><input id="calcFoir" class="input" type="number" value="50" /></div>
+                  <button id="btnComputeFoir" type="button" class="btn btn-orange">Compute Eligibility</button>
+                </div>
+                <div id="calcFoirResult" class="warn-banner">Max Eligible EMI: <strong>₹30,500 / mo</strong> · FOIR: <strong>50%</strong></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec_alerts" class="staff-section hidden">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h3>Alerts, Overdue Tasks &amp; Follow-ups</h3>
+                <p class="help-text">Real-time notifications, overdue tasks, and lead follow-ups needing attention.</p>
+              </div>
+            </div>
+            <div id="alertsListContainer"></div>
+          </div>
+        </section>
+
+        <section id="sec_profile" class="staff-section hidden">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div><h3>Officer Profile &amp; Assignment</h3></div>
+            </div>
+            <div id="profileDetails" class="grid-3"></div>
+          </div>
+          <div id="profileSecurityPanel"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="newLeadBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <div>
+          <h3 style="color:var(--brand-purple-dark);font-weight:800;">Capture New Field Lead</h3>
+          <p class="help-text">Dynamic Products, Geography &amp; Field Controls · Atomic Lead Sequence · Camera KYC</p>
         </div>
+        <button id="btnCloseLeadModal" type="button" class="btn btn-outline btn-sm">Close</button>
+      </div>
+      <div class="grid-3" style="margin-bottom:12px;">
+        <div id="wrapNewCustName"><label class="field-label">Customer Name *</label><input id="newCustName" class="input" placeholder="Full legal name" /></div>
+        <div id="wrapNewMobile"><label class="field-label">Mobile Number (10 digits) *</label><input id="newMobile" class="input" maxlength="10" placeholder="9876543210" /></div>
+        <div id="wrapNewPan"><label class="field-label">PAN Number</label><input id="newPan" class="input" maxlength="10" style="text-transform:uppercase;" placeholder="ABCDE1234F" /></div>
+        <div><label class="field-label">Entity Type *</label><select id="newEntityType"></select></div>
+        <div id="wrapNewLoanAmt"><label class="field-label">Loan Amount (INR) *</label><input id="newLoanAmt" class="input" type="number" value="500000" /></div>
+        <div><label class="field-label">Loan Product *</label><select id="newProduct"></select></div>
+        <div id="wrapNewIncorpDate"><label class="field-label">Incorporation / Vintage Date</label><input id="newIncorporationDate" class="input" type="date" /></div>
+        <div id="wrapNewGeoCountry"><label class="field-label">Country</label><select id="newCountrySelect"></select></div>
+        <div id="wrapNewGeoState"><label class="field-label">State *</label><select id="newStateSelect"></select></div>
+        <div id="wrapNewGeoDistrict"><label class="field-label">District *</label><select id="newDistrictSelect"></select></div>
+        <div><label class="field-label">Branch *</label><select id="newBranchSelect"></select></div>
+        <div id="wrapNewGeoArea"><label class="field-label">Configured Area Preset</label><select id="newAreaPreset"></select></div>
+        <div id="wrapNewGeoAreaText"><label class="field-label">Area / Locality *</label><input id="newArea" list="branchAreasDatalist" class="input" placeholder="Area or locality" /><datalist id="branchAreasDatalist"></datalist></div>
+        <div id="wrapNewGeoPin"><label class="field-label">PIN Code (6 digits) *</label><input id="newPinCode" class="input" maxlength="6" placeholder="400069" /></div>
+        <div id="wrapNewGeoCity"><label class="field-label">City *</label><input id="newCity" class="input" placeholder="City" /></div>
+        <div><label class="field-label">Premises Type *</label><select id="newPremisesType"></select></div>
+        <div id="wrapNewDsa"><label class="field-label">DSA Partner (Optional)</label><select id="newDsaSelect"></select></div>
+        <div><label class="field-label">Full Address Line *</label><input id="newAddress" class="input" placeholder="Shop / Office / Residence address" /></div>
       </div>
 
-      <!-- TAB 5: PROFILE -->
-      <div id="profileTab" class="panel tab-panel hidden">
-        <h3 style="color:var(--brand-purple);margin-bottom:14px;">Officer Profile &amp; Assignment</h3>
-        <div id="profileDetails" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;background:#FBF7FF;padding:18px;border-radius:16px;border:1px solid var(--border-soft);font-size:13.5px;"></div>
-      </div>
-    </section>
-  </main>
-
-  <!-- ==================== NEW LEAD MODAL WITH CAMERA ==================== -->
-  <div id="newLeadBackdrop" class="modal-backdrop">
-    <div class="modal modal-lg">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;border-bottom:1px solid var(--border-soft);padding-bottom:12px;">
-        <div>
-          <h2 style="color:var(--brand-purple);font-size:19px;font-weight:800;">Capture New Field Lead</h2>
-          <p style="font-size:12.5px;color:var(--text-muted);">Atomic Sequence · 25 Required Schema Fields · Device Camera KYC</p>
-        </div>
-        <button id="btnCloseLeadModal" class="btn btn-outline btn-sm">Close</button>
-      </div>
-
-      <!-- Form Grid -->
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:14px;">
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Customer Name *</label>
-          <input id="newCustName" class="input" style="width:100%;margin-top:4px;" placeholder="Full legal name" />
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Mobile Number (10 digits) *</label>
-          <input id="newMobile" class="input" maxlength="10" style="width:100%;margin-top:4px;" placeholder="e.g. 9876543210" />
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">PAN Number (Optional)</label>
-          <input id="newPan" class="input" maxlength="10" style="width:100%;margin-top:4px;text-transform:uppercase;" placeholder="ABCDE1234F" />
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Entity Type *</label>
-          <select id="newEntityType" class="select" style="width:100%;margin-top:4px;">
-            <option value="Proprietorship">Proprietorship</option>
-            <option value="Partnership">Partnership</option>
-            <option value="Private Limited">Private Limited</option>
-            <option value="Individual">Individual</option>
-          </select>
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Loan Amount (INR) *</label>
-          <input id="newLoanAmt" class="input" type="number" style="width:100%;margin-top:4px;" value="500000" />
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Product Category *</label>
-          <select id="newProduct" class="select" style="width:100%;margin-top:4px;">
-            <option value="Business Loan" data-type="Secured" data-cat="MSME" data-code="BL" data-purpose="Working Capital" data-sub="Business Expansion">Business Loan (MSME)</option>
-            <option value="MSME Working Capital" data-type="Secured" data-cat="MSME" data-code="WC" data-purpose="Working Capital" data-sub="Inventory Purchase">MSME Working Capital</option>
-            <option value="Loan Against Property" data-type="Secured" data-cat="Mortgage" data-code="LAP" data-purpose="Asset Creation" data-sub="Premises Acquisition">Loan Against Property</option>
-            <option value="Machinery Term Loan" data-type="Secured" data-cat="Equipment" data-code="MTL" data-purpose="Capital Expenditure" data-sub="Plant &amp; Machinery">Machinery Term Loan</option>
-          </select>
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Branch *</label>
-          <select id="newBranchSelect" class="select" style="width:100%;margin-top:4px;">
-            <option value="br_mumbai_west|Mumbai West">Mumbai West</option>
-            <option value="br_mumbai_south|Mumbai South">Mumbai South</option>
-            <option value="br_thane|Thane Central">Thane Central</option>
-            <option value="br_pune|Pune Shivajinagar">Pune Shivajinagar</option>
-            <option value="br_delhi_north|Delhi North">Delhi North</option>
-          </select>
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Area / Locality *</label>
-          <input id="newArea" class="input" style="width:100%;margin-top:4px;" value="Andheri East" />
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">PIN Code (6 digits) *</label>
-          <input id="newPinCode" class="input" maxlength="6" style="width:100%;margin-top:4px;" value="400069" />
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">City &amp; District *</label>
-          <input id="newCity" class="input" style="width:100%;margin-top:4px;" value="Mumbai" />
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">State *</label>
-          <input id="newState" class="input" style="width:100%;margin-top:4px;" value="Maharashtra" />
-        </div>
-        <div>
-          <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Premises Type *</label>
-          <select id="newPremisesType" class="select" style="width:100%;margin-top:4px;">
-            <option value="Owned">Owned</option>
-            <option value="Rented" selected>Rented</option>
-            <option value="Leased">Leased</option>
-          </select>
-        </div>
-      </div>
-
-      <div style="margin-bottom:14px;">
-        <label style="font-size:12px;font-weight:600;color:var(--text-muted);">Full Address Line *</label>
-        <input id="newAddress" class="input" style="width:100%;margin-top:4px;" placeholder="Shop/Office number, building name, street" value="Shop 12, Crystal Plaza, New Link Road" />
-      </div>
-
-      <!-- CAMERA & DOCUMENT SECTION -->
       <div class="camera-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
           <div>
-            <h4 style="color:var(--brand-purple);font-size:14.5px;text-align:left;">Capture KYC &amp; Verification Documents</h4>
-            <p style="font-size:12px;color:var(--text-muted);text-align:left;">Use your phone/laptop camera or upload images. Images are automatically compressed to base64 &lt; 200KB.</p>
+            <h4 style="color:var(--brand-purple-dark);font-size:14px;">Capture KYC &amp; Verification Photos</h4>
+            <p class="help-text">Device camera or upload — compressed automatically below 200KB.</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <select id="docTypeSelect" class="select" style="padding:7px 12px;font-size:12.5px;">
-              <option value="PAN_CARD">PAN Card</option>
-              <option value="AADHAAR_FRONT">Aadhaar Card (Front)</option>
-              <option value="AADHAAR_BACK">Aadhaar Card (Back)</option>
-              <option value="LIVE_PROFILE_PHOTO">Live Customer Photo</option>
-              <option value="LIVE_BUSINESS_PHOTO">Live Business / Shop Photo</option>
-              <option value="ADDRESS_PROOF">Address Proof / Electricity Bill</option>
-            </select>
-
-            <!-- HTML5 Direct Device Camera Input -->
+            <select id="docTypeSelect" style="width:auto;min-width:170px;"></select>
             <input type="file" id="cameraFileInput" accept="image/*" capture="environment" class="hidden" />
-            <button id="btnTriggerCamera" class="btn btn-orange btn-sm" type="button">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-              Camera Snap
-            </button>
-
-            <!-- Standard File Picker -->
+            <button id="btnTriggerCamera" type="button" class="btn btn-orange btn-sm">Camera Snap</button>
             <input type="file" id="generalFileInput" accept="image/*" class="hidden" />
-            <button id="btnTriggerUpload" class="btn btn-outline btn-sm" type="button">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-              Upload Photo
-            </button>
+            <button id="btnTriggerUpload" type="button" class="btn btn-outline btn-sm">Upload Photo</button>
           </div>
         </div>
-
-        <!-- Document Previews Grid -->
         <div id="newLeadDocsGrid" class="doc-preview-grid"></div>
-        <p id="noDocsHint" style="font-size:12.5px;color:var(--text-muted);margin-top:10px;">No documents attached yet. Click 'Camera Snap' or 'Upload Photo'.</p>
+        <p id="noDocsHint" class="help-text" style="margin-top:8px;">No documents attached yet.</p>
       </div>
 
-      <!-- KYC Consent -->
-      <div style="margin:16px 0;display:flex;align-items:flex-start;gap:10px;">
-        <input type="checkbox" id="newKycConsent" checked style="margin-top:3px;accent-color:var(--brand-purple);width:17px;height:17px;" />
-        <label for="newKycConsent" style="font-size:12.5px;color:var(--text-primary);line-height:1.4;">
-          Customer KYC Consent Verified: The applicant has explicitly consented to credit evaluation, PAN/Aadhaar verification, and field visit verification in compliance with regulatory policies.
-        </label>
+      <div style="margin:14px 0;display:flex;align-items:flex-start;gap:10px;">
+        <input type="checkbox" id="newKycConsent" checked style="width:auto;margin-top:3px;" />
+        <label for="newKycConsent" style="font-size:12.5px;">Customer KYC Consent Verified: Applicant explicitly consents to credit evaluation and field verification.</label>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--border-soft);padding-top:14px;">
-        <button id="btnCancelLeadModal" class="btn btn-outline">Cancel</button>
-        <button id="btnSubmitNewLead" class="btn btn-orange">Save &amp; Sync Lead</button>
+      <div style="display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--border);padding-top:12px;">
+        <button id="btnCancelLeadModal" type="button" class="btn btn-outline">Cancel</button>
+        <button id="btnSubmitNewLead" type="button" class="btn btn-orange">Save &amp; Sync Lead</button>
       </div>
     </div>
   </div>
 
-  <!-- ==================== LEAD DETAIL & KYC REVIEW MODAL ==================== -->
-  <div id="leadDetailBackdrop" class="modal-backdrop">
-    <div class="modal modal-lg">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;border-bottom:1px solid var(--border-soft);padding-bottom:12px;">
+  <div id="leadDetailBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-header">
         <div>
-          <span id="detailLeadBadge" class="badge NEW">NEW</span>
-          <h2 id="detailLeadNumber" style="color:var(--brand-purple);font-size:20px;font-weight:800;display:inline-block;margin-left:8px;">FLMS-XXXXXX</h2>
-          <p id="detailLeadSubtitle" style="font-size:13px;color:var(--text-muted);margin-top:2px;"></p>
+          <span id="detailLeadBadge" class="badge OPEN">Open Lead</span>
+          <h3 id="detailLeadNumber" style="display:inline-block;margin-left:8px;color:var(--brand-purple-dark);">FLMS-XXXXXX</h3>
+          <p id="detailLeadSubtitle" class="help-text"></p>
         </div>
-        <button id="btnCloseDetailModal" class="btn btn-outline btn-sm">Close</button>
+        <button id="btnCloseDetailModal" type="button" class="btn btn-outline btn-sm">Close</button>
       </div>
 
-      <!-- Details Grid -->
-      <div id="detailInfoGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;background:#FBF7FF;padding:16px;border-radius:14px;border:1px solid var(--border-soft);font-size:13px;margin-bottom:16px;"></div>
+      <div id="detailInfoGrid" class="grid-3" style="background:var(--bg-subtle);padding:14px;border-radius:12px;border:1px solid var(--border);font-size:13px;margin-bottom:14px;"></div>
 
-      <!-- Pipeline Action Card -->
-      <div style="background:#FFF9F5;border:1px solid var(--border-soft);border-radius:16px;padding:16px;margin-bottom:16px;">
-        <h4 style="color:var(--brand-orange);font-size:14.5px;margin-bottom:10px;">Pipeline Stage &amp; Status Update</h4>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-          <select id="detailNewStatus" class="select" style="min-width:180px;">
-            <option value="NEW">New Lead</option>
-            <option value="CONTACTED">Contacted</option>
-            <option value="INTERESTED">Interested</option>
-            <option value="DOCUMENTS">Documents Pending</option>
-            <option value="UNDERWRITING">Underwriting Review</option>
-            <option value="APPROVED">Approved</option>
-            <option value="DISBURSED">Disbursed</option>
-            <option value="REJECTED">Rejected</option>
-          </select>
-          <input id="detailStatusRemark" class="input" style="flex:1;min-width:220px;" placeholder="Enter audit remark (required)..." />
-          <button id="btnUpdateLeadStatus" class="btn btn-orange btn-sm">Update Stage</button>
+      <div class="panel-card" style="background:#FFF8F3;">
+        <h4 style="color:var(--brand-orange);margin-bottom:8px;font-size:14px;">Lead Stage, Sanction &amp; Disbursement Update</h4>
+        <div class="grid-3" style="gap:10px;margin-bottom:10px;">
+          <div>
+            <label class="field-label">Standardized Status (4 Stages)</label>
+            <select id="detailNewStatus">
+              <option value="OPEN">Open Lead</option>
+              <option value="PENDING">Pending Lead</option>
+              <option value="APPROVED">Approved Lead</option>
+              <option value="REJECTED">Rejected Lead</option>
+            </select>
+          </div>
+          <div id="wrapDetailSanctioned"><label class="field-label">Sanctioned Amount (INR)</label><input id="detailSanctionedAmt" class="input" type="number" placeholder="0" /></div>
+          <div id="wrapDetailDisbursed"><label class="field-label">Disbursed Amount (INR)</label><input id="detailDisbursedAmt" class="input" type="number" placeholder="0" /></div>
         </div>
-      </div>
-
-      <!-- Reassign Lead (BM / Admin only) -->
-      <div id="reassignSection" class="hidden" style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:16px;padding:16px;margin-bottom:16px;">
-        <h4 style="color:#166534;font-size:14.5px;margin-bottom:8px;">Branch Manager Desk: Reassign Lead</h4>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <input id="reassignOfficerName" class="input" style="flex:1;min-width:200px;" placeholder="New Officer Name (e.g. Ramesh Kumar)" />
-          <input id="reassignOfficerId" class="input" style="flex:1;min-width:180px;" placeholder="New Officer UID" />
-          <button id="btnExecuteReassign" class="btn btn-success btn-sm">Reassign Lead</button>
+        <div class="toolbar" style="margin-bottom:0;">
+          <input id="detailStatusRemark" class="input" style="flex:1;min-width:200px;" placeholder="Enter audit remark (required)..." />
+          <button id="btnUpdateLeadStatus" type="button" class="btn btn-orange btn-sm">Save Stage &amp; Amounts</button>
         </div>
       </div>
 
-      <!-- KYC Documents Section in Lead Detail -->
-      <div style="margin-bottom:18px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-          <h4 style="color:var(--brand-purple);font-size:15px;">Attached KYC Documents</h4>
-          <div style="display:flex;gap:6px;">
+      <div id="detailEditPanel" class="panel-card hidden">
+        <div class="panel-header" style="margin-bottom:10px;">
+          <h4 style="color:var(--brand-purple-dark);font-size:14px;">Edit Lead Application Fields</h4>
+          <button id="btnSaveLeadEdit" type="button" class="btn btn-primary btn-sm">Save Field Edits</button>
+        </div>
+        <div class="grid-3" style="gap:10px;">
+          <div><label class="field-label">Customer Name</label><input id="editCustName" class="input" /></div>
+          <div><label class="field-label">Mobile (10 digits)</label><input id="editMobile" class="input" maxlength="10" /></div>
+          <div><label class="field-label">Requested Loan (INR)</label><input id="editLoanAmt" class="input" type="number" /></div>
+          <div><label class="field-label">Area / Locality</label><input id="editArea" class="input" /></div>
+          <div><label class="field-label">PIN Code</label><input id="editPinCode" class="input" maxlength="6" /></div>
+          <div><label class="field-label">Full Address</label><input id="editAddress" class="input" /></div>
+        </div>
+      </div>
+
+      <div id="reassignSection" class="panel-card hidden" style="background:#F0FDF4;">
+        <h4 style="color:var(--success-fg);margin-bottom:8px;font-size:14px;">Manager Desk: Reassign Lead</h4>
+        <div class="toolbar" style="margin-bottom:0;">
+          <select id="reassignEmpSelect" style="flex:1;min-width:200px;"></select>
+          <input id="reassignOfficerName" class="input" style="flex:1;" placeholder="New Officer Name" />
+          <input id="reassignOfficerId" class="input" style="flex:1;" placeholder="New Officer UID" />
+          <button id="btnExecuteReassign" type="button" class="btn btn-success btn-sm">Reassign Lead</button>
+        </div>
+      </div>
+
+      <div style="margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h4 style="color:var(--brand-purple-dark);font-size:14.5px;">Attached KYC Documents</h4>
+          <div>
             <input type="file" id="detailCameraInput" accept="image/*" capture="environment" class="hidden" />
-            <button id="btnDetailAddDoc" class="btn btn-primary btn-sm">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-              Add Doc Photo
-            </button>
+            <button id="btnDetailAddDoc" type="button" class="btn btn-primary btn-sm">+ Add Doc Photo</button>
           </div>
         </div>
         <div id="detailDocsGrid" class="doc-preview-grid"></div>
-        <p id="detailNoDocsMsg" style="font-size:12.5px;color:var(--text-muted);">No documents uploaded for this lead.</p>
+        <p id="detailNoDocsMsg" class="help-text">No documents uploaded for this lead.</p>
       </div>
 
-      <!-- Audit History Timeline -->
       <div>
-        <h4 style="color:var(--brand-purple);font-size:15px;margin-bottom:10px;">Audit History Timeline</h4>
-        <div id="detailHistoryTimeline" style="max-height:220px;overflow-y:auto;background:#FDFBFF;border:1px solid var(--border-soft);border-radius:14px;padding:12px;font-size:12.5px;"></div>
+        <h4 style="color:var(--brand-purple-dark);font-size:14.5px;margin-bottom:8px;">Audit History Timeline</h4>
+        <div id="detailHistoryTimeline" style="max-height:220px;overflow-y:auto;background:var(--bg-subtle);border:1px solid var(--border);border-radius:12px;padding:12px;font-size:12.5px;"></div>
       </div>
     </div>
   </div>
 
-  <!-- ==================== FULL IMAGE VIEWER MODAL ==================== -->
+  <div id="taskModalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <h3 id="taskModalTitle" style="color:var(--brand-purple-dark);font-weight:800;">Task Details</h3>
+        <button id="btnCloseTaskModal" type="button" class="btn btn-outline btn-sm">Close</button>
+      </div>
+      <div class="grid-2" style="gap:12px;">
+        <div style="grid-column:1 / -1;"><label class="field-label">Task Title *</label><input id="tkTitle" class="input" placeholder="e.g., Collect signed loan agreement &amp; KYC" /></div>
+        <div style="grid-column:1 / -1;"><label class="field-label">Description</label><textarea id="tkDesc" rows="2" placeholder="Clear instructions and expected outcome..."></textarea></div>
+        <div id="wrapTaskAssign"><label class="field-label">Assigned Employee</label><select id="tkOwnerSelect"></select></div>
+        <div>
+          <label class="field-label">Task Type</label>
+          <select id="tkType"><option value="CALL">CALL</option><option value="VISIT">VISIT</option><option value="DOCS">DOCS</option><option value="KYC">KYC</option><option value="SYNC">SYNC</option><option value="GENERAL">GENERAL</option></select>
+        </div>
+        <div>
+          <label class="field-label">Priority</label>
+          <select id="tkPriority"><option value="LOW">LOW</option><option value="MEDIUM" selected>MEDIUM</option><option value="HIGH">HIGH</option><option value="URGENT">URGENT</option></select>
+        </div>
+        <div>
+          <label class="field-label">Progress Status</label>
+          <select id="tkStatus"><option value="OPEN">OPEN</option><option value="IN_PROGRESS">IN_PROGRESS</option><option value="COMPLETED">COMPLETED</option></select>
+        </div>
+        <div><label class="field-label">Due Date *</label><input id="tkDueDate" class="input" type="date" /></div>
+        <div><label class="field-label">Linked Lead (Optional)</label><select id="tkLeadSelect"></select></div>
+      </div>
+      <div style="margin-top:12px;"><label class="field-label">Remark / Update Note</label><input id="tkNote" class="input" placeholder="Action taken or assignment note" /></div>
+      <div id="tkErr" class="error-banner hidden"></div>
+      <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px;">
+        <button id="btnCancelTaskModal" type="button" class="btn btn-outline">Cancel</button>
+        <button id="btnSaveTask" type="button" class="btn btn-primary">Save Task</button>
+      </div>
+      <div id="taskHistorySection" class="hidden" style="margin-top:16px;border-top:1px solid var(--border);padding-top:12px;">
+        <h4 style="color:var(--brand-purple-dark);font-size:14px;margin-bottom:8px;">Task Audit History</h4>
+        <div id="taskHistoryList" style="max-height:170px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="kycRejectBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:460px;">
+      <div class="modal-header"><h3 style="font-size:16px;font-weight:800;color:var(--danger-fg);">Reject KYC Document</h3></div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div><label class="field-label">Standard Reason Preset</label><select id="kycRejectPreset"></select></div>
+        <div><label class="field-label">Rejection Reason *</label><textarea id="kycRejectRemark" rows="3" placeholder="Explain clearly what must be re-captured..."></textarea></div>
+      </div>
+      <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:10px;">
+        <button id="btnCancelKycReject" type="button" class="btn btn-outline">Cancel</button>
+        <button id="btnConfirmKycReject" type="button" class="btn btn-danger">Confirm Rejection</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="forcePwBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:480px;">
+      <div class="modal-header"><h3 style="font-size:16px;font-weight:800;color:var(--brand-purple-dark);">Mandatory First-Login Password Change</h3></div>
+      <p style="font-size:13px;color:var(--text-secondary);margin-bottom:12px;">You signed in using an Admin-issued temporary password. Set a new strong private password before accessing your FLMS Staff Workspace.</p>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div><label class="field-label" for="staffForceOldPw">Current Temporary Password *</label><input id="staffForceOldPw" class="input" type="password" autocomplete="current-password" placeholder="Re-enter temporary password" /></div>
+        <div><label class="field-label" for="staffForceNewPw1">New Password * (8+ chars, upper, lower, digit, symbol)</label><input id="staffForceNewPw1" class="input" type="password" autocomplete="new-password" placeholder="Create strong password" /></div>
+        <div><label class="field-label" for="staffForceNewPw2">Confirm New Password *</label><input id="staffForceNewPw2" class="input" type="password" autocomplete="new-password" placeholder="Repeat new password" /></div>
+      </div>
+      <div id="staffForcePwErr" class="error-banner hidden"></div>
+      <div style="margin-top:16px;display:flex;justify-content:space-between;gap:10px;">
+        <button id="btnStaffForceSignOut" type="button" class="btn btn-outline">Sign Out</button>
+        <button id="btnStaffForceSave" type="button" class="btn btn-primary">Update Password &amp; Continue</button>
+      </div>
+    </div>
+  </div>
+
   <div id="imageViewerBackdrop" class="modal-backdrop">
-    <div style="background:#000;border-radius:18px;max-width:680px;width:100%;overflow:hidden;position:relative;text-align:center;">
-      <button id="btnCloseImageViewer" style="position:absolute;top:12px;right:12px;background:rgba(255,255,255,0.4);border:none;color:#fff;border-radius:50%;width:32px;height:32px;font-size:18px;cursor:pointer;z-index:10;">&times;</button>
-      <img id="viewerImage" src="" style="width:100%;max-height:80vh;object-fit:contain;display:block;" />
+    <div style="background:#000;border-radius:16px;max-width:680px;width:100%;overflow:hidden;position:relative;text-align:center;">
+      <button id="btnCloseImageViewer" type="button" style="position:absolute;top:12px;right:12px;background:rgba(255,255,255,0.4);border:none;color:#fff;border-radius:50%;width:32px;height:32px;font-size:18px;cursor:pointer;z-index:10;">&times;</button>
+      <img id="viewerImage" src="" alt="Document Preview" style="width:100%;max-height:80vh;object-fit:contain;display:block;" />
       <div id="viewerCaption" style="color:#fff;padding:12px;font-size:13.5px;font-weight:600;background:rgba(0,0,0,0.85);"></div>
     </div>
   </div>
 
-  <!-- Toast Notification -->
+  <div id="sessionWarningBackdrop" class="modal-backdrop" role="alertdialog" aria-modal="true">
+    <div class="modal-card" style="max-width:460px;">
+      <div class="modal-header"><h3 style="font-size:16px;font-weight:800;color:var(--danger-fg);">Session Expiring Due to Inactivity</h3></div>
+      <p style="font-size:13.5px;color:var(--text-secondary);">Your FLMS Staff session will automatically sign out and clear sensitive customer records in <strong id="sessionWarnSeconds" style="color:var(--danger-fg);font-size:16px;">60</strong> seconds.</p>
+      <div style="margin-top:18px;display:flex;justify-content:flex-end;gap:10px;">
+        <button id="btnSessionSignOutNow" type="button" class="btn btn-danger">Sign Out Now</button>
+        <button id="btnSessionExtend" type="button" class="btn btn-primary">Stay Signed In</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
-
-  <!-- Application Script Module -->
-  <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-    import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-    import {
-      initializeFirestore,
-      enableIndexedDbPersistence,
-      collection,
-      doc,
-      getDoc,
-      setDoc,
-      updateDoc,
-      onSnapshot,
-      query,
-      where,
-      orderBy,
-      serverTimestamp,
-      runTransaction
-    } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-
-    // 1. Firebase Configuration
-    const firebaseConfig = {
-      apiKey: "AIzaSyA53tf3fw9QWhHvEiS5BKF6NBjEVHMsiEU",
-      authDomain: "gen-lang-client-0724026716.firebaseapp.com",
-      projectId: "gen-lang-client-0724026716",
-      storageBucket: "gen-lang-client-0724026716.firebasestorage.app",
-      messagingSenderId: "199823668859",
-      appId: "1:199823668859:android:dda90651c15bbe0eb054de"
-    };
-
-    // Named Firestore Database matching Android production setup
-    const DATABASE_ID = "ai-studio-android-flms-46aafe4a-4512-4aa5-a783-eaff5742c270";
-
-    const app = initializeApp(firebaseConfig);
-    const auth = getAuth(app);
-    const db = initializeFirestore(app, {}, DATABASE_ID);
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: "select_account" });
-
-    try {
-      enableIndexedDbPersistence(db).catch(() => {});
-    } catch (e) {}
-
-    // Global State
-    const state = {
-      user: null,
-      profile: null,
-      leads: [],
-      attendance: [],
-      selectedLead: null,
-      selectedLeadDocs: [],
-      newLeadDocs: [], // array of { docType, fileName, previewBase64, sizeBytes }
-      unsubs: []
-    };
-
-    const $ = (id) => document.getElementById(id);
-    const toast = (msg) => {
-      const el = $("toast");
-      if (!el) return;
-      el.textContent = msg;
-      el.style.display = "block";
-      clearTimeout(el._t);
-      el._t = setTimeout(() => { el.style.display = "none"; }, 3400);
-    };
-
-    const fmtInr = (v) => "₹" + Number(v || 0).toLocaleString("en-IN");
-    const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-    // Privacy Masking Formatters (conforming to RBI KYC & UIDAI guidelines)
-    const maskPan = (pan) => {
-      if (!pan || String(pan).length < 10) return pan ? esc(pan) : "Not provided";
-      return esc(pan.slice(0, 5) + "••••" + pan.slice(9));
-    };
-    const maskMobile = (m) => {
-      if (!m || String(m).length < 10) return m ? esc(m) : "";
-      return esc(m.slice(0, 2) + "••••••" + m.slice(8));
-    };
-
-    // Connectivity Status
-    window.addEventListener("online", () => {
-      const p = $("connPill");
-      if (p) { p.textContent = "Online"; p.className = "pill"; }
-    });
-    window.addEventListener("offline", () => {
-      const p = $("connPill");
-      if (p) { p.textContent = "Offline · Cache"; p.className = "pill offline"; }
-    });
-
-    // Tab Navigation
-    document.querySelectorAll(".tab-btn").forEach(btn => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-        document.querySelectorAll(".tab-panel").forEach(p => p.classList.add("hidden"));
-        btn.classList.add("active");
-        const panel = $(btn.dataset.tab);
-        if (panel) panel.classList.remove("hidden");
-      });
-    });
-
-    // 2. Authentication Flow
-    $("btnGoogleSignIn").addEventListener("click", async () => {
-      $("authError").classList.add("hidden");
-      try {
-        await signInWithPopup(auth, provider);
-      } catch (e) {
-        if (e.code === "auth/cancelled-popup-request" || e.code === "auth/popup-closed-by-user") {
-          $("authError").textContent = "Sign-in popup was closed. Please try again.";
-          $("authError").classList.remove("hidden");
-          return;
-        }
-        if (e.code === "auth/unauthorized-domain") {
-          $("authError").innerHTML = "<strong>Domain not authorized!</strong><br>Go to Firebase Console &gt; Authentication &gt; Settings &gt; Authorized Domains and add <code>" + window.location.hostname + "</code>.";
-          $("authError").classList.remove("hidden");
-          return;
-        }
-        $("authError").textContent = e.message || "Sign-in failed.";
-        $("authError").classList.remove("hidden");
-      }
-    });
-
-    $("btnSignOut").addEventListener("click", () => signOut(auth));
-
-    onAuthStateChanged(auth, async (user) => {
-      state.unsubs.forEach(u => u());
-      state.unsubs = [];
-      state.user = user;
-
-      if (!user) {
-        $("loginView").classList.remove("hidden");
-        $("appView").classList.add("hidden");
-        $("userPill").classList.add("hidden");
-        $("btnSignOut").classList.add("hidden");
-        return;
-      }
-
-      // Check /users/{uid} profile + backend admin probe
-      const userRef = doc(db, "users", user.uid);
-      const userSnap = await getDoc(userRef).catch(() => null);
-      const adminDocSnap = await getDoc(doc(db, "admins", user.uid)).catch(() => null);
-      let backendAdminProbe = Boolean(adminDocSnap?.exists());
-      if (!backendAdminProbe) {
-        try { await getDoc(doc(db, "admin_access", "status")); backendAdminProbe = true; } catch (_) {}
-      }
-
-      if (!userSnap || !userSnap.exists()) {
-        const newProfile = {
-          userId: user.uid,
-          employeeId: "EMP-" + Math.floor(1000 + Math.random() * 9000),
-          name: user.displayName || user.email.split("@")[0],
-          email: (user.email || "").toLowerCase(),
-          mobile: "9876543210",
-          role: backendAdminProbe ? "ADMIN" : "RM",
-          designation: backendAdminProbe ? "Corporate Administrator" : "Relationship Manager",
-          branchId: "br_mumbai_west",
-          branchName: "Mumbai West",
-          reportsTo: "Branch Manager",
-          status: "ACTIVE",
-          monthlyTarget: 25,
-          monthlyVolumeTarget: 5000000,
-          biometricEnabled: false,
-          notificationsEnabled: true,
-          darkThemeEnabled: false,
-          photoBase64: "",
-          photoLocalPath: "",
-          fcmToken: "",
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        };
-        await setDoc(userRef, newProfile).catch(() => {});
-        state.profile = newProfile;
-      } else {
-        state.profile = userSnap.data();
-      }
-      if (state.profile?.status === "INACTIVE") {
-        $("authError").textContent = "Your account has been deactivated by an Administrator.";
-        $("authError").classList.remove("hidden");
-        await signOut(auth);
-        return;
-      }
-
-      // Show App
-      $("loginView").classList.add("hidden");
-      $("appView").classList.remove("hidden");
-      $("connPill").classList.remove("hidden");
-      $("connPill").textContent = navigator.onLine ? "Online" : "Offline";
-      $("userPill").textContent = `${state.profile.name} · ${state.profile.role}`;
-      $("userPill").classList.remove("hidden");
-      $("btnSignOut").classList.remove("hidden");
-
-      // Scope filter for BM/Admin
-      const isManagerOrAdmin = state.profile.role === "BM" || state.profile.role === "ADMIN";
-      if (isManagerOrAdmin) {
-        $("leadScopeFilter").classList.remove("hidden");
-        $("reassignSection").classList.remove("hidden");
-      }
-
-      renderProfile();
-      startRealtimeStreams(user.uid, state.profile.role, state.profile.branchId);
-    });
-
-    // 3. Realtime Firestore Streams
-    function startRealtimeStreams(uid, role, branchId) {
-      const isManagerOrAdmin = role === "BM" || role === "ADMIN";
-      
-      let leadsQuery;
-      if (isManagerOrAdmin && $("leadScopeFilter").value === "BRANCH") {
-        leadsQuery = role === "ADMIN" 
-          ? collection(db, "leads")
-          : query(collection(db, "leads"), where("branchId", "==", branchId));
-      } else {
-        // Field officer least-privilege query
-        leadsQuery = query(collection(db, "leads"), where("ownerId", "==", uid));
-      }
-
-      state.unsubs.push(onSnapshot(leadsQuery, (snap) => {
-        state.leads = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-          .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-        renderLeads();
-        renderKycDesk();
-      }, (err) => {
-        console.error("Leads query error:", err);
-      }));
-
-      // Attendance Stream
-      const attQuery = query(collection(db, "attendance"), where("userId", "==", uid));
-      state.unsubs.push(onSnapshot(attQuery, (snap) => {
-        state.attendance = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-          .sort((a, b) => (b.dateKey || "").localeCompare(a.dateKey || ""));
-        renderAttendance();
-      }));
-    }
-
-    if ($("leadScopeFilter")) {
-      $("leadScopeFilter").addEventListener("change", () => {
-        if (!state.user) return;
-        state.unsubs.forEach(u => u());
-        state.unsubs = [];
-        startRealtimeStreams(state.user.uid, state.profile.role, state.profile.branchId);
-      });
-    }
-
-    // 4. Render Functions
-    function renderProfile() {
-      const p = state.profile;
-      if (!p) return;
-      $("profileDetails").innerHTML = `
-        <div><strong style="color:var(--text-muted);font-size:11.5px;text-transform:uppercase;">Name</strong><br><strong>${esc(p.name)}</strong></div>
-        <div><strong style="color:var(--text-muted);font-size:11.5px;text-transform:uppercase;">Employee ID</strong><br><code>${esc(p.employeeId)}</code></div>
-        <div><strong style="color:var(--text-muted);font-size:11.5px;text-transform:uppercase;">Corporate Email</strong><br>${esc(p.email)}</div>
-        <div><strong style="color:var(--text-muted);font-size:11.5px;text-transform:uppercase;">Role / Scope</strong><br><span class="badge ${esc(p.role)}">${esc(p.role)}</span> · ${esc(p.designation)}</div>
-        <div><strong style="color:var(--text-muted);font-size:11.5px;text-transform:uppercase;">Assigned Branch</strong><br>${esc(p.branchName)}</div>
-        <div><strong style="color:var(--text-muted);font-size:11.5px;text-transform:uppercase;">Monthly Target</strong><br>${p.monthlyTarget} Leads · ${fmtInr(p.monthlyVolumeTarget || 5000000)}</div>
-      `;
-    }
-
-    function filteredLeads() {
-      const q = ($("leadSearch")?.value || "").trim().toLowerCase();
-      const st = $("leadStatusFilter")?.value || "ALL";
-      return state.leads.filter(l => {
-        const stOk = st === "ALL" || l.status === st;
-        const qOk = !q || 
-          (l.customerName || "").toLowerCase().includes(q) || 
-          (l.leadNumber || "").toLowerCase().includes(q) || 
-          (l.mobile || "").toLowerCase().includes(q) || 
-          (l.panNumber || "").toLowerCase().includes(q);
-        return stOk && qOk;
-      });
-    }
-
-    function renderLeads() {
-      const rows = filteredLeads();
-      const leads = state.leads;
-      const myCount = leads.length;
-      const pendingCount = leads.filter(l => l.status === "DOCUMENTS" || l.status === "UNDERWRITING").length;
-      const approvedCount = leads.filter(l => l.status === "APPROVED" || l.status === "DISBURSED").length;
-      const disbursedVol = leads.filter(l => l.status === "DISBURSED").reduce((s, l) => s + Number(l.disbursedAmount || l.loanAmount || 0), 0);
-
-      if ($("kpiMyLeads")) $("kpiMyLeads").textContent = myCount;
-      if ($("kpiPending")) $("kpiPending").textContent = pendingCount;
-      if ($("kpiApproved")) $("kpiApproved").textContent = approvedCount;
-      if ($("kpiVolume")) $("kpiVolume").textContent = fmtInr(disbursedVol);
-
-      const tbody = $("leadsTableBody");
-      if (tbody) {
-        tbody.innerHTML = rows.map(l => `
-          <tr>
-            <td>
-              <strong style="color:var(--brand-purple);">${esc(l.leadNumber)}</strong><br>
-              <small style="color:var(--text-muted);">${l.createdAt?.seconds ? new Date(l.createdAt.seconds * 1000).toLocaleDateString() : 'Recent'}</small>
-            </td>
-            <td>
-              <strong>${esc(l.customerName)}</strong><br>
-              <small style="color:var(--text-muted);">${maskMobile(l.mobile)} ${l.panNumber ? '· ' + maskPan(l.panNumber) : ''}</small>
-            </td>
-            <td>
-              <strong>${fmtInr(l.loanAmount)}</strong><br>
-              <small style="color:var(--text-muted);">${esc(l.product)}</small>
-            </td>
-            <td>
-              ${esc(l.branchName)}<br>
-              <small style="color:var(--text-muted);">${esc(l.area)}</small>
-            </td>
-            <td>
-              ${esc(l.ownerName)}
-            </td>
-            <td>
-              <span class="badge ${esc(l.status)}">${esc(l.status)}</span>
-            </td>
-            <td>
-              <button class="btn btn-primary btn-sm btn-view-lead" data-id="${esc(l.id)}">View Details</button>
-            </td>
-          </tr>
-        `).join("") || `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:30px;">No leads found. Capture your first field lead using the button above!</td></tr>`;
-
-        // Attach click handlers
-        tbody.querySelectorAll(".btn-view-lead").forEach(btn => {
-          btn.addEventListener("click", () => openLeadDetail(btn.dataset.id));
-        });
-      }
-    }
-
-    if ($("leadSearch")) $("leadSearch").addEventListener("input", renderLeads);
-    if ($("leadStatusFilter")) $("leadStatusFilter").addEventListener("change", renderLeads);
-
-    // 5. Image Processing & Compression via HTML5 Canvas
-    async function compressImageToJPEG(file, maxWidth = 1024, quality = 0.75) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          const img = new Image();
-          img.onload = () => {
-            const canvas = document.createElement("canvas");
-            let { width, height } = img;
-            if (width > maxWidth) {
-              height = Math.round((height * maxWidth) / width);
-              width = maxWidth;
-            }
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext("2d");
-            ctx.drawImage(img, 0, 0, width, height);
-            const base64 = canvas.toDataURL("image/jpeg", quality);
-            resolve({
-              base64,
-              sizeBytes: Math.round(base64.length * (3/4)),
-              fileName: file.name || `photo_${Date.now()}.jpg`
-            });
-          };
-          img.onerror = reject;
-          img.src = e.target.result;
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-    }
-
-    // 6. Camera & Document Capture in 'New Lead' Modal
-    $("btnTriggerCamera").addEventListener("click", () => {
-      $("cameraFileInput").click();
-    });
-
-    $("btnTriggerUpload").addEventListener("click", () => {
-      $("generalFileInput").click();
-    });
-
-    $("cameraFileInput").addEventListener("change", handleIncomingFile);
-    $("generalFileInput").addEventListener("change", handleIncomingFile);
-
-    async function handleIncomingFile(e) {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const docType = $("docTypeSelect").value;
-      try {
-        toast("Compressing photo from device camera...");
-        const result = await compressImageToJPEG(file);
-        state.newLeadDocs.push({
-          docType,
-          fileName: result.fileName,
-          previewBase64: result.base64,
-          sizeBytes: result.sizeBytes
-        });
-        renderNewLeadDocPreviews();
-        toast("Document photo captured successfully!");
-      } catch (err) {
-        toast("Error reading image: " + err.message);
-      }
-      e.target.value = "";
-    }
-
-    function renderNewLeadDocPreviews() {
-      const container = $("newLeadDocsGrid");
-      const hint = $("noDocsHint");
-      if (!container) return;
-
-      if (state.newLeadDocs.length === 0) {
-        container.innerHTML = "";
-        hint.classList.remove("hidden");
-        return;
-      }
-
-      hint.classList.add("hidden");
-      container.innerHTML = state.newLeadDocs.map((doc, idx) => `
-        <div class="doc-preview-item">
-          <button class="btn-remove-doc" data-idx="${idx}">&times;</button>
-          <img src="${doc.previewBase64}" alt="${doc.docType}" />
-          <div class="doc-preview-tag">${doc.docType.replace(/_/g, ' ')}</div>
-          <small style="color:var(--text-muted);font-size:10px;">${Math.round(doc.sizeBytes/1024)} KB</small>
-        </div>
-      `).join("");
-
-      container.querySelectorAll(".btn-remove-doc").forEach(btn => {
-        btn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          const idx = Number(btn.dataset.idx);
-          state.newLeadDocs.splice(idx, 1);
-          renderNewLeadDocPreviews();
-        });
-      });
-    }
-
-    // New Lead Modal Open / Close
-    $("btnNewLead").addEventListener("click", () => {
-      state.newLeadDocs = [];
-      renderNewLeadDocPreviews();
-      $("newLeadBackdrop").classList.add("open");
-    });
-    $("btnCloseLeadModal").addEventListener("click", () => $("newLeadBackdrop").classList.remove("open"));
-    $("btnCancelLeadModal").addEventListener("click", () => $("newLeadBackdrop").classList.remove("open"));
-
-    // 7. Atomic Lead Creation with Transaction & Subcollections
-    $("btnSubmitNewLead").addEventListener("click", async () => {
-      const customerName = $("newCustName").value.trim();
-      const mobile = $("newMobile").value.trim();
-      const panNumber = $("newPan").value.trim().toUpperCase();
-      const loanAmount = Number($("newLoanAmt").value || 0);
-      const productSelect = $("newProduct");
-      const product = productSelect.value;
-      const selectedProductOpt = productSelect.options[productSelect.selectedIndex];
-      const productType = selectedProductOpt.dataset.type || "Secured";
-      const productCategory = selectedProductOpt.dataset.cat || "MSME";
-      const productCode = selectedProductOpt.dataset.code || "BL";
-      const purpose = selectedProductOpt.dataset.purpose || "Working Capital";
-      const subPurpose = selectedProductOpt.dataset.sub || "Business Expansion";
-
-      const branchRaw = $("newBranchSelect").value.split("|");
-      const branchId = branchRaw[0];
-      const branchName = branchRaw[1];
-      const area = $("newArea").value.trim();
-      const pinCode = $("newPinCode").value.trim();
-      const city = $("newCity").value.trim();
-      const stateName = $("newState").value.trim();
-      const entityType = $("newEntityType").value;
-      const premisesType = $("newPremisesType").value;
-      const addressLine = $("newAddress").value.trim();
-      const kycConsent = $("newKycConsent").checked;
-
-      // Validation
-      if (!customerName || customerName.length < 2) return toast("Please enter customer name (at least 2 chars).");
-      if (!mobile || !/^[0-9]{10}$/.test(mobile)) return toast("Please enter a valid 10-digit mobile number.");
-      if (panNumber && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(panNumber)) return toast("Invalid PAN format (e.g. ABCDE1234F).");
-      if (loanAmount <= 0) return toast("Please enter a valid loan amount.");
-      if (!pinCode || !/^[0-9]{6}$/.test(pinCode)) return toast("Please enter a valid 6-digit PIN code.");
-      if (!kycConsent) return toast("KYC consent must be verified to proceed.");
-
-      const btn = $("btnSubmitNewLead");
-      btn.disabled = true;
-      btn.textContent = "Creating Lead...";
-
-      try {
-        const counterRef = doc(db, "counters", "lead_sequence");
-        
-        // Run atomic sequence increment in transaction
-        let leadNumber = "";
-        await runTransaction(db, async (txn) => {
-          const counterSnap = await txn.get(counterRef);
-          let currentNum = 100000;
-          if (counterSnap.exists()) {
-            currentNum = counterSnap.data().nextNumber || 100000;
-          }
-          const nextNum = currentNum + 1;
-          txn.set(counterRef, {
-            nextNumber: nextNum,
-            updatedAt: serverTimestamp()
-          });
-          leadNumber = `FLMS-${String(nextNum).padStart(6, '0')}`;
-        });
-
-        const leadId = `lead_${Date.now()}`;
-        const newLeadPayload = {
-          leadNumber,
-          ownerId: state.user.uid,
-          ownerName: state.profile.name,
-          branchId,
-          branchName,
-          area,
-          customerName,
-          mobile,
-          entityType,
-          premisesType,
-          businessLocation: "Metro",
-          addressLine: addressLine || "Address",
-          pinCode,
-          city: city || "City",
-          state: stateName || "State",
-          district: city || "District",
-          productType,
-          productCategory,
-          product,
-          productCode,
-          purpose,
-          subPurpose,
-          loanAmount,
-          status: "NEW",
-          kycConsentGiven: true,
-          syncStatus: "SYNCED",
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        };
-
-        if (panNumber) newLeadPayload.panNumber = panNumber;
-
-        // 1. Create Lead in /leads/{leadId}
-        const leadRef = doc(db, "leads", leadId);
-        await setDoc(leadRef, newLeadPayload);
-
-        // 2. Initial Audit History in /leads/{leadId}/history
-        const historyRef = doc(collection(leadRef, "history"));
-        await setDoc(historyRef, {
-          ownerId: state.user.uid,
-          type: "CREATED",
-          status: "NEW",
-          remark: "Lead initiated via Web App with verified KYC consent.",
-          followUpDateLabel: "",
-          followUpType: "",
-          actorName: state.profile.name,
-          actorId: state.user.uid,
-          createdAt: serverTimestamp()
-        });
-
-        // 3. Save Captured KYC Documents in /leads/{leadId}/documents
-        for (const d of state.newLeadDocs) {
-          const docItemRef = doc(collection(leadRef, "documents"));
-          await setDoc(docItemRef, {
-            ownerId: state.user.uid,
-            docType: d.docType,
-            fileName: d.fileName,
-            mimeType: "image/jpeg",
-            sizeBytes: d.sizeBytes,
-            localPath: `web_upload/${d.fileName}`,
-            storagePath: `leads/${leadId}/documents/${d.docType}.jpg`,
-            checksumSha256: "web_generated_sha256_placeholder_0000",
-            previewBase64: d.previewBase64,
-            verificationStatus: "PENDING",
-            rejectionReason: "",
-            reviewedBy: "",
-            consentVerified: true,
-            captureSource: "CAMERA_ONLY",
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp()
-          });
-        }
-
-        $("newLeadBackdrop").classList.remove("open");
-        toast(`Lead ${leadNumber} created and synced successfully!`);
-      } catch (err) {
-        console.error("Create lead error:", err);
-        toast("Failed to create lead: " + err.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Save & Sync Lead";
-      }
-    });
-
-    // 8. Lead Detail & KYC Review Modal
-    let detailDocsUnsub = null;
-    let detailHistoryUnsub = null;
-
-    async function openLeadDetail(leadId) {
-      const lead = state.leads.find(l => l.id === leadId);
-      if (!lead) return;
-      state.selectedLead = lead;
-
-      $("detailLeadNumber").textContent = lead.leadNumber;
-      $("detailLeadBadge").textContent = lead.status;
-      $("detailLeadBadge").className = `badge ${lead.status}`;
-      const isManagerOrAdmin = state.profile && (state.profile.role === "BM" || state.profile.role === "ADMIN");
-      $("detailLeadSubtitle").textContent = `${lead.customerName} · ${maskMobile(lead.mobile)} · ${lead.branchName}`;
-
-      $("detailInfoGrid").innerHTML = `
-        <div><strong>Customer Name:</strong><br>${esc(lead.customerName)}</div>
-        <div><strong>Mobile Number:</strong><br>${maskMobile(lead.mobile)}</div>
-        <div>
-          <strong>PAN Number:</strong><br>
-          <div style="display:flex;align-items:center;gap:8px;margin-top:2px;">
-            <span id="detailPanDisplay" style="font-family:monospace;letter-spacing:1px;font-weight:700;">${maskPan(lead.panNumber)}</span>
-            ${lead.panNumber ? `<button id="btnTogglePan" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" title="Authorized access only">${isManagerOrAdmin ? '👁️ Reveal' : '🔒 Restricted'}</button>` : ''}
-          </div>
-        </div>
-        <div><strong>Loan Amount:</strong><br><strong style="color:var(--brand-purple);font-size:15px;">${fmtInr(lead.loanAmount)}</strong></div>
-        <div><strong>Product:</strong><br>${esc(lead.product)} (${esc(lead.productCode || '')})</div>
-        <div><strong>Branch / Area:</strong><br>${esc(lead.branchName)} / ${esc(lead.area)}</div>
-        <div><strong>Address:</strong><br>${esc(lead.addressLine)}, PIN ${esc(lead.pinCode)}</div>
-        <div><strong>Assigned Officer:</strong><br>${esc(lead.ownerName)}</div>
-      `;
-
-      if ($("btnTogglePan")) {
-        let panRevealed = false;
-        $("btnTogglePan").addEventListener("click", () => {
-          if (!isManagerOrAdmin) {
-            toast("Access Restricted: Full PAN access is restricted to Branch Managers and Compliance Administrators under RBI KYC guidelines.");
-            return;
-          }
-          panRevealed = !panRevealed;
-          $("detailPanDisplay").textContent = panRevealed ? esc(lead.panNumber) : maskPan(lead.panNumber);
-          $("btnTogglePan").textContent = panRevealed ? "Hide" : "👁️ Reveal";
-          if (panRevealed) {
-            toast("PAN unmasked for underwriting review.");
-          }
-        });
-      }
-
-      $("detailNewStatus").value = lead.status;
-      $("detailStatusRemark").value = "";
-
-      // Stream Documents
-      if (detailDocsUnsub) detailDocsUnsub();
-      const leadRef = doc(db, "leads", leadId);
-      detailDocsUnsub = onSnapshot(collection(leadRef, "documents"), (snap) => {
-        state.selectedLeadDocs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderLeadDetailDocs();
-      });
-
-      // Stream History
-      if (detailHistoryUnsub) detailHistoryUnsub();
-      detailHistoryUnsub = onSnapshot(collection(leadRef, "history"), (snap) => {
-        const history = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-          .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-        renderLeadDetailHistory(history);
-      });
-
-      $("leadDetailBackdrop").classList.add("open");
-    }
-
-    $("btnCloseDetailModal").addEventListener("click", () => {
-      if (detailDocsUnsub) detailDocsUnsub();
-      if (detailHistoryUnsub) detailHistoryUnsub();
-      $("leadDetailBackdrop").classList.remove("open");
-    });
-
-    function renderLeadDetailDocs() {
-      const container = $("detailDocsGrid");
-      const noDocsMsg = $("detailNoDocsMsg");
-      const docs = state.selectedLeadDocs;
-      const isManagerOrAdmin = state.profile.role === "BM" || state.profile.role === "ADMIN";
-
-      if (docs.length === 0) {
-        container.innerHTML = "";
-        noDocsMsg.classList.remove("hidden");
-        return;
-      }
-      noDocsMsg.classList.add("hidden");
-
-      container.innerHTML = docs.map(d => `
-        <div class="doc-preview-item">
-          <img src="${d.previewBase64}" alt="${d.docType}" class="viewable-img" data-src="${d.previewBase64}" data-title="${d.docType.replace(/_/g, ' ')}" />
-          <div class="doc-preview-tag">${d.docType.replace(/_/g, ' ')}</div>
-          <span class="badge ${d.verificationStatus}" style="font-size:10px;margin-top:4px;">${d.verificationStatus}</span>
-          ${isManagerOrAdmin && d.verificationStatus === "PENDING" ? `
-            <div style="margin-top:6px;display:flex;gap:4px;justify-content:center;">
-              <button class="btn btn-success btn-sm btn-verify-doc" data-id="${d.id}" style="padding:3px 6px;font-size:10px;">Approve</button>
-              <button class="btn btn-danger btn-sm btn-reject-doc" data-id="${d.id}" style="padding:3px 6px;font-size:10px;">Reject</button>
-            </div>
-          ` : ''}
-        </div>
-      `).join("");
-
-      // Image modal click
-      container.querySelectorAll(".viewable-img").forEach(img => {
-        img.addEventListener("click", () => {
-          $("viewerImage").src = img.dataset.src;
-          $("viewerCaption").textContent = img.dataset.title;
-          $("imageViewerBackdrop").classList.add("open");
-        });
-      });
-
-      // Verification buttons
-      container.querySelectorAll(".btn-verify-doc").forEach(b => {
-        b.addEventListener("click", () => updateDocVerification(b.dataset.id, "VERIFIED"));
-      });
-      container.querySelectorAll(".btn-reject-doc").forEach(b => {
-        b.addEventListener("click", () => {
-          const reason = prompt("Enter document rejection reason:") || "Quality issue / Unclear photo";
-          updateDocVerification(b.dataset.id, "REJECTED", reason);
-        });
-      });
-    }
-
-    async function updateDocVerification(docId, newStatus, reason = "") {
-      if (!state.selectedLead) return;
-      try {
-        const docRef = doc(db, "leads", state.selectedLead.id, "documents", docId);
-        await updateDoc(docRef, {
-          verificationStatus: newStatus,
-          rejectionReason: reason,
-          reviewedBy: state.profile.name,
-          updatedAt: serverTimestamp()
-        });
-
-        // Log to history
-        const histRef = doc(collection(db, "leads", state.selectedLead.id, "history"));
-        await setDoc(histRef, {
-          ownerId: state.selectedLead.ownerId,
-          type: "KYC_REVIEW",
-          status: state.selectedLead.status,
-          remark: `KYC Document marked as ${newStatus}${reason ? ': ' + reason : ''}`,
-          followUpDateLabel: "",
-          followUpType: "",
-          actorName: state.profile.name,
-          actorId: state.user.uid,
-          createdAt: serverTimestamp()
-        });
-
-        toast(`Document marked as ${newStatus}`);
-      } catch (e) {
-        toast("Failed to update document: " + e.message);
-      }
-    }
-
-    // Add document to existing lead
-    $("btnDetailAddDoc").addEventListener("click", () => $("detailCameraInput").click());
-    $("detailCameraInput").addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file || !state.selectedLead) return;
-      try {
-        toast("Compressing photo...");
-        const result = await compressImageToJPEG(file);
-        const docItemRef = doc(collection(db, "leads", state.selectedLead.id, "documents"));
-        await setDoc(docItemRef, {
-          ownerId: state.selectedLead.ownerId,
-          docType: "LIVE_BUSINESS_PHOTO",
-          fileName: result.fileName,
-          mimeType: "image/jpeg",
-          sizeBytes: result.sizeBytes,
-          localPath: `web_upload/${result.fileName}`,
-          storagePath: `leads/${state.selectedLead.id}/documents/${result.fileName}`,
-          checksumSha256: "web_generated_sha256_placeholder_0000",
-          previewBase64: result.base64,
-          verificationStatus: "PENDING",
-          rejectionReason: "",
-          reviewedBy: "",
-          consentVerified: true,
-          captureSource: "CAMERA_ONLY",
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        });
-        toast("New document photo uploaded!");
-      } catch (err) {
-        toast("Error adding photo: " + err.message);
-      }
-      e.target.value = "";
-    });
-
-    function renderLeadDetailHistory(history) {
-      const timeline = $("detailHistoryTimeline");
-      if (!timeline) return;
-      if (history.length === 0) {
-        timeline.innerHTML = `<p style="color:var(--text-muted);text-align:center;">No history records found.</p>`;
-        return;
-      }
-      timeline.innerHTML = history.map(h => `
-        <div style="border-bottom:1px solid #ECE4F7;padding:8px 0;">
-          <div style="display:flex;justify-content:space-between;font-weight:700;">
-            <span style="color:var(--brand-purple);">${esc(h.type)}</span>
-            <small style="color:var(--text-muted);">${h.createdAt?.seconds ? new Date(h.createdAt.seconds * 1000).toLocaleString() : 'Just now'}</small>
-          </div>
-          <div style="color:var(--text-primary);margin-top:2px;">${esc(h.remark)}</div>
-          <small style="color:var(--text-muted);">By: ${esc(h.actorName)}</small>
-        </div>
-      `).join("");
-    }
-
-    // Update Lead Stage
-    $("btnUpdateLeadStatus").addEventListener("click", async () => {
-      if (!state.selectedLead) return;
-      const newStatus = $("detailNewStatus").value;
-      const remark = $("detailStatusRemark").value.trim();
-      if (!remark) return toast("Please enter an audit remark for this status change.");
-
-      try {
-        const leadRef = doc(db, "leads", state.selectedLead.id);
-        const updatePayload = {
-          status: newStatus,
-          lastRemark: remark,
-          updatedAt: serverTimestamp()
-        };
-        if (newStatus === "DISBURSED") {
-          updatePayload.disbursedAmount = state.selectedLead.loanAmount;
-          updatePayload.disbursedAt = serverTimestamp();
-        }
-        await updateDoc(leadRef, updatePayload);
-
-        // Record History
-        const histRef = doc(collection(leadRef, "history"));
-        await setDoc(histRef, {
-          ownerId: state.selectedLead.ownerId,
-          type: "STATUS_CHANGE",
-          status: newStatus,
-          remark,
-          followUpDateLabel: "",
-          followUpType: "",
-          actorName: state.profile.name,
-          actorId: state.user.uid,
-          createdAt: serverTimestamp()
-        });
-
-        toast(`Lead status advanced to ${newStatus}`);
-        $("detailLeadBadge").textContent = newStatus;
-        $("detailLeadBadge").className = `badge ${newStatus}`;
-      } catch (err) {
-        toast("Status update failed: " + err.message);
-      }
-    });
-
-    // Reassign Lead (BM / Admin)
-    $("btnExecuteReassign").addEventListener("click", async () => {
-      if (!state.selectedLead) return;
-      const officerName = $("reassignOfficerName").value.trim();
-      const officerId = $("reassignOfficerId").value.trim();
-      if (!officerName || !officerId) return toast("Enter new officer name and UID.");
-
-      try {
-        const leadRef = doc(db, "leads", state.selectedLead.id);
-        await updateDoc(leadRef, {
-          ownerId: officerId,
-          ownerName: officerName,
-          updatedAt: serverTimestamp()
-        });
-
-        const histRef = doc(collection(leadRef, "history"));
-        await setDoc(histRef, {
-          ownerId: officerId,
-          type: "REASSIGNED",
-          status: state.selectedLead.status,
-          remark: `Lead reassigned from ${state.selectedLead.ownerName} to ${officerName} by ${state.profile.name}`,
-          followUpDateLabel: "",
-          followUpType: "",
-          actorName: state.profile.name,
-          actorId: state.user.uid,
-          createdAt: serverTimestamp()
-        });
-
-        toast(`Lead reassigned to ${officerName}`);
-      } catch (e) {
-        toast("Reassignment failed: " + e.message);
-      }
-    });
-
-    // Image Viewer Close
-    $("btnCloseImageViewer").addEventListener("click", () => $("imageViewerBackdrop").classList.remove("open"));
-    $("imageViewerBackdrop").addEventListener("click", (e) => {
-      if (e.target.id === "imageViewerBackdrop") $("imageViewerBackdrop").classList.remove("open");
-    });
-
-    // 9. KYC Gallery Desk
-    function renderKycDesk() {
-      const grid = $("kycGalleryGrid");
-      if (!grid) return;
-      const filter = $("kycFilterStatus").value;
-      
-      // Collect all leads with their latest status
-      grid.innerHTML = state.leads.slice(0, 12).map(l => `
-        <div style="background:#fff;border:1px solid var(--border-soft);border-radius:14px;padding:14px;box-shadow:0 4px 12px rgba(86,21,153,0.04);">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>${esc(l.leadNumber)}</strong>
-            <span class="badge ${esc(l.status)}">${esc(l.status)}</span>
-          </div>
-          <div style="margin-top:6px;font-size:13px;">
-            <strong>${esc(l.customerName)}</strong><br>
-            <small style="color:var(--text-muted);">${esc(l.mobile)} · ${esc(l.branchName)}</small>
-          </div>
-          <button class="btn btn-primary btn-sm btn-view-lead" data-id="${esc(l.id)}" style="width:100%;margin-top:12px;">Open KYC Documents</button>
-        </div>
-      `).join("") || `<p style="color:var(--text-muted);text-align:center;grid-column:1/-1;">No records in desk.</p>`;
-
-      grid.querySelectorAll(".btn-view-lead").forEach(btn => {
-        btn.addEventListener("click", () => openLeadDetail(btn.dataset.id));
-      });
-    }
-
-    if ($("kycFilterStatus")) $("kycFilterStatus").addEventListener("change", renderKycDesk);
-
-    // 10. Loan Calculators
-    if ($("btnComputeEmi")) {
-      $("btnComputeEmi").addEventListener("click", () => {
-        const p = Number($("calcLoanAmt").value || 0);
-        const r = Number($("calcRate").value || 0) / 12 / 100;
-        const n = Number($("calcTenure").value || 0);
-        if (p <= 0 || r <= 0 || n <= 0) return $("calcEmiResult").textContent = "Please enter valid numeric inputs.";
-        const emi = (p * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
-        const totalPayment = emi * n;
-        const totalInterest = totalPayment - p;
-        $("calcEmiResult").innerHTML = `
-          Monthly EMI: <strong>${fmtInr(Math.round(emi))}</strong><br>
-          Total Interest: <strong>${fmtInr(Math.round(totalInterest))}</strong><br>
-          Total Payment: <strong>${fmtInr(Math.round(totalPayment))}</strong>
-        `;
-      });
-    }
-
-    if ($("btnComputeFoir")) {
-      $("btnComputeFoir").addEventListener("click", () => {
-        const inc = Number($("calcIncome").value || 0);
-        const ob = Number($("calcObligations").value || 0);
-        const foir = Number($("calcFoir").value || 50) / 100;
-        const maxEmi = (inc * foir) - ob;
-        $("calcFoirResult").innerHTML = maxEmi > 0 
-          ? `Max Eligible EMI: <strong>${fmtInr(Math.round(maxEmi))} / mo</strong><br>FOIR Limit: <strong>${Math.round(foir * 100)}%</strong>`
-          : `Obligations exceed specified FOIR limit!`;
-      });
-    }
-
-    // 11. Shift Attendance with True GPS Geolocation
-    if ($("btnToggleAttendance")) {
-      $("btnToggleAttendance").addEventListener("click", async () => {
-        if (!state.user) return;
-        const todayKey = new Date().toISOString().slice(0, 10);
-        const attId = `${state.user.uid}_${todayKey}`;
-        const attRef = doc(db, "attendance", attId);
-
-        const btn = $("btnToggleAttendance");
-        btn.disabled = true;
-        btn.textContent = "Acquiring GPS...";
-
-        // Real Geolocation API
-        let lat = 19.1136;
-        let lng = 72.8697;
-        let acc = 15;
-
-        if ("geolocation" in navigator) {
-          try {
-            const pos = await new Promise((res, rej) => {
-              navigator.geolocation.getCurrentPosition(res, rej, {
-                enableHighAccuracy: true,
-                timeout: 8000
-              });
-            });
-            lat = pos.coords.latitude;
-            lng = pos.coords.longitude;
-            acc = Math.round(pos.coords.accuracy);
-          } catch (geoErr) {
-            console.warn("GPS acquisition warning:", geoErr.message);
-            toast("GPS read timed out, using branch coordinates.");
-          }
-        }
-
-        try {
-          const snap = await getDoc(attRef).catch(() => null);
-          if (!snap || !snap.exists() || snap.data().status === "CHECKED_OUT") {
-            await setDoc(attRef, {
-              userId: state.user.uid,
-              employeeName: state.profile.name,
-              branchId: state.profile.branchId,
-              branchName: state.profile.branchName,
-              dateKey: todayKey,
-              status: "CHECKED_IN",
-              checkInAt: serverTimestamp(),
-              checkInLat: lat,
-              checkInLng: lng,
-              checkInAccuracyMeters: acc,
-              checkInAddress: `${state.profile.branchName} Field Ops`,
-              visitCount: 0,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp()
-            });
-            toast(`Shift Checked In! (Accuracy: ±${acc}m)`);
-          } else {
-            await updateDoc(attRef, {
-              status: "CHECKED_OUT",
-              checkOutAt: serverTimestamp(),
-              checkOutLat: lat,
-              checkOutLng: lng,
-              checkOutAddress: `${state.profile.branchName} Field Ops`,
-              updatedAt: serverTimestamp()
-            });
-            toast("Shift Checked Out successfully!");
-          }
-        } catch (e) {
-          toast("Attendance error: " + e.message);
-        } finally {
-          btn.disabled = false;
-        }
-      });
-    }
-
-    function renderAttendance() {
-      const attendance = state.attendance;
-      const todayKey = new Date().toISOString().slice(0, 10);
-      const todayAtt = attendance.find(a => a.dateKey === todayKey);
-      const isCheckedIn = todayAtt && todayAtt.status === "CHECKED_IN";
-
-      const btn = $("btnToggleAttendance");
-      if (btn) {
-        btn.textContent = isCheckedIn ? "Check Out of Shift" : "Check In with GPS";
-        btn.className = isCheckedIn ? "btn btn-danger" : "btn btn-success";
-      }
-
-      const statusText = $("attStatusText");
-      if (statusText) {
-        statusText.innerHTML = isCheckedIn 
-          ? `<span style="color:#166534;font-weight:700;">Active Shift Today (${todayKey})</span> · Lat: ${Number(todayAtt.checkInLat || 0).toFixed(4)}, Lng: ${Number(todayAtt.checkInLng || 0).toFixed(4)}`
-          : `Not checked in for today (${todayKey}). Click button to record shift GPS.`;
-      }
-
-      const tbody = $("attendanceTableBody");
-      if (tbody) {
-        tbody.innerHTML = attendance.map(a => `
-          <tr>
-            <td><code>${esc(a.dateKey)}</code></td>
-            <td><strong>${esc(a.employeeName)}</strong></td>
-            <td>${esc(a.branchName)}</td>
-            <td><span class="badge ${esc(a.status)}">${esc(a.status)}</span></td>
-            <td>${a.checkInLat ? `${Number(a.checkInLat).toFixed(4)}, ${Number(a.checkInLng).toFixed(4)} (±${a.checkInAccuracyMeters || 10}m)` : '-'}</td>
-            <td>${a.checkOutLat ? `${Number(a.checkOutLat).toFixed(4)}, ${Number(a.checkOutLng).toFixed(4)}` : '-'}</td>
-          </tr>
-        `).join("") || `<tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:24px;">No shift records found.</td></tr>`;
-      }
-    }
-  </script>
+  <script type="module" src="../shared/flms-staff-app.js"></script>
 </body>
 </html>
