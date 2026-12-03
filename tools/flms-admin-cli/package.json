@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test test/cli.test.js test/bootstrap.test.js",
+    "test": "node --test test/cli.test.js test/bootstrap.test.js test/local-bridge.test.js",
     "bootstrap:staging": "node src/bootstrap-staging.js"
   },
   "dependencies": {

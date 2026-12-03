@@ -486,42 +486,348 @@ export function renderEmployeesModule(container, state, db, toast, openModal) {
     });
   });
 
-  // Provision Employee Modal (Directs operator to the authorized Local Admin CLI)
+  // Provision Employee Modal (Authenticated Local Admin Bridge)
   container.querySelector("#btnOpenProvisionModal")?.addEventListener("click", () => {
+    const activeBranches = (state.branches || [])
+      .filter((b) => !b.archived && b.active !== false);
+
+    const roleOptions = DEFAULT_ROLES.map((r) =>
+      `<option value="${esc(r.roleCode)}">${esc(r.roleCode)} - ${esc(r.displayName || r.roleCode)}</option>`
+    ).join("");
+
+    const branchOptions = activeBranches.map((b) =>
+      `<option value="${esc(b.id)}">${esc(b.name)}</option>`
+    ).join("");
+
     openModal(
-      "Provision Employee Account (Local Admin CLI Required)",
+      "Create Employee Account",
       `
-      <div style="padding:4px 0;">
-        <div style="background:#eef2ff;border:1px solid #c7d2fe;color:#1e1b4b;padding:14px;border-radius:10px;margin-bottom:14px;">
-          <h4 style="margin:0 0 8px 0;font-size:14px;color:#312e81;display:flex;align-items:center;gap:6px;">
-            <span>🛡️</span> Secure CLI Provisioning Enforced
-          </h4>
-          <p style="margin:0 0 10px 0;font-size:13px;line-height:1.5;">
-            To prevent credential leaks and ensure zero-trust audit compliance, client-side employee account provisioning is disabled in the browser. All employee provisioning is performed via the <strong>FLMS Local Admin CLI</strong> utility with Google Cloud Application Default Credentials (ADC).
+      <form id="provisionEmployeeForm" autocomplete="off">
+        <div style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;padding:12px;border-radius:10px;margin-bottom:14px;">
+          <strong>Secure account provisioning</strong>
+          <p style="margin:6px 0 0;font-size:13px;line-height:1.5;">
+            Account creation is performed by the authenticated Local Admin Bridge on this authorized workstation. The temporary password will be displayed once after successful creation.
           </p>
         </div>
-        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;font-size:13px;">
-          <strong style="color:#0f172a;">Workstation Execution Steps:</strong>
-          <ol style="margin:8px 0 10px 20px;padding:0;line-height:1.6;color:#334155;">
-            <li>Open a command prompt or terminal on your authorized workstation.</li>
-            <li>Authenticate your Google Cloud identity via ADC:<br><code style="background:#e2e8f0;padding:2px 6px;border-radius:4px;">gcloud auth application-default login</code></li>
-            <li>Run the interactive provisioning wizard:<br><code style="background:#e2e8f0;padding:2px 6px;border-radius:4px;">npm start -- provision --execute</code> (in <code>tools/flms-admin-cli/</code>)</li>
-          </ol>
-          <div style="font-size:12px;color:#64748b;line-height:1.4;">
-            The CLI cryptographically verifies your Google operator identity against the <code>/admins</code> collection, reserves the Login ID transactionally, creates the Firebase Auth user, creates the Firestore profile in the dedicated FLMS named database, records an immutable audit log, and outputs the single-use temporary password.
+
+        <div class="grid-2" style="gap:12px;">
+          <div>
+            <label class="field-label" for="provLoginId">Login ID *</label>
+            <input id="provLoginId" class="input" name="loginId" maxlength="64" required autocomplete="off" />
+          </div>
+
+          <div>
+            <label class="field-label" for="provName">Employee Name *</label>
+            <input id="provName" class="input" name="name" maxlength="120" required />
+          </div>
+
+          <div>
+            <label class="field-label" for="provMobile">Mobile Number *</label>
+            <input id="provMobile" class="input" name="mobile" type="tel" maxlength="15" required />
+          </div>
+
+          <div>
+            <label class="field-label" for="provEmail">Contact Email</label>
+            <input id="provEmail" class="input" name="contactEmail" type="email" maxlength="160" />
+          </div>
+
+          <div>
+            <label class="field-label" for="provRole">Role *</label>
+            <select id="provRole" class="input" name="role" required>
+              <option value="">Select role</option>
+              ${roleOptions}
+            </select>
+          </div>
+
+          <div>
+            <label class="field-label" for="provDesignation">Designation *</label>
+            <input id="provDesignation" class="input" name="designation" maxlength="100" required />
+          </div>
+
+          <div>
+            <label class="field-label" for="provBranch">Branch *</label>
+            <select id="provBranch" class="input" name="branchId" required>
+              <option value="">Select active branch</option>
+              ${branchOptions}
+            </select>
+          </div>
+
+          <div>
+            <label class="field-label" for="provDepartment">Department</label>
+            <input id="provDepartment" class="input" name="department" maxlength="100" />
+          </div>
+
+          <div>
+            <label class="field-label" for="provReportsTo">Reports To</label>
+            <input id="provReportsTo" class="input" name="reportsTo" maxlength="120" />
+          </div>
+
+          <div>
+            <label class="field-label" for="provMonthlyTarget">Monthly Lead Target</label>
+            <input id="provMonthlyTarget" class="input" name="monthlyTarget" type="number" min="1" max="100000" step="1" value="20" />
           </div>
         </div>
-      </div>
-      <div style="margin-top:16px;display:flex;justify-content:flex-end;">
-        <button id="btnCloseProvGuide" type="button" class="btn btn-primary">Understood</button>
-      </div>
+
+        <div style="margin-top:16px;padding:12px;border:1px solid #fed7aa;background:#fff7ed;border-radius:10px;">
+          <label style="display:flex;gap:9px;align-items:flex-start;font-size:13px;line-height:1.5;color:#9a3412;">
+            <input id="provProductionConfirm" type="checkbox" required style="margin-top:3px;" />
+            <span><strong>Production confirmation:</strong> I authorize creation of this employee account in the configured FLMS production environment.</span>
+          </label>
+          <div style="margin-top:12px;">
+            <label class="field-label" for="provProjectConfirm">Type exact Production Project ID *</label>
+            <input id="provProjectConfirm" class="input" name="confirmProjectId" required maxlength="100" autocomplete="off" placeholder="gen-lang-client-0724026716" />
+          </div>
+        </div>
+
+        <div id="provBridgeStatus" role="status" aria-live="polite" style="margin-top:12px;padding:10px;border-radius:8px;background:#f1f5f9;color:#475569;font-size:13px;">
+          Checking authorized workstation connection...
+        </div>
+
+        <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:14px;">
+          <button id="btnCheckLocalBridge" type="button" class="btn btn-secondary">Check Connection</button>
+          <div style="display:flex;gap:8px;">
+            <button id="btnCancelProvision" type="button" class="btn btn-secondary">Cancel</button>
+            <button id="btnCreateEmployee" type="submit" class="btn btn-orange" disabled>Create Employee</button>
+          </div>
+        </div>
+      </form>
       `,
       (modalEl, close) => {
-        modalEl.querySelector("#btnCloseProvGuide")?.addEventListener("click", close);
+        const form = modalEl.querySelector("#provisionEmployeeForm");
+        const statusEl = modalEl.querySelector("#provBridgeStatus");
+        const checkBtn = modalEl.querySelector("#btnCheckLocalBridge");
+        const submitBtn = modalEl.querySelector("#btnCreateEmployee");
+        const cancelBtn = modalEl.querySelector("#btnCancelProvision");
+
+        const bridgeUrl = "http://127.0.0.1:43123";
+        let bridgeReady = false;
+        let requestStarted = false;
+        let oneTimePassword = '';
+        let passwordInput = null;
+
+        const setStatus = (message, isError = false) => {
+          statusEl.textContent = message;
+          statusEl.style.color = isError ? "#b91c1c" : "#334155";
+          statusEl.style.background = isError ? "#fef2f2" : "#f1f5f9";
+        };
+
+        const checkBridge = async () => {
+          bridgeReady = false;
+          submitBtn.disabled = true;
+          checkBtn.disabled = true;
+          setStatus("Checking Local Admin Bridge...");
+
+          try {
+            const response = await fetch(`${bridgeUrl}/health`, {
+              method: "GET",
+              mode: "cors",
+              cache: "no-store",
+              credentials: "omit",
+              targetAddressSpace: "loopback"
+            });
+
+            if (!response.ok) {
+              throw new Error(`Bridge returned HTTP ${response.status}.`);
+            }
+
+            await response.json().catch(() => ({}));
+
+            bridgeReady = true;
+            submitBtn.disabled = false;
+            setStatus("Local Admin Bridge is reachable. Review the details before creating an account.");
+          } catch (error) {
+            setStatus("Local Admin Bridge is unavailable. Start it only on the authorized workstation, then check the connection again. " + (error.message || ""), true);
+          } finally {
+            checkBtn.disabled = false;
+          }
+        };
+
+        checkBtn.addEventListener("click", checkBridge);
+        cancelBtn.addEventListener("click", close);
+
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+
+          if (!form.reportValidity()) return;
+
+          if (!bridgeReady) {
+            setStatus("Bridge connection is not ready. Check the connection first.", true);
+            return;
+          }
+
+          if (requestStarted) {
+            setStatus("A provisioning request has already been submitted. Do not submit it again.", true);
+            return;
+          }
+
+          if (!state.user || typeof state.user.getIdToken !== "function") {
+            setStatus("Your Admin login session is unavailable. Sign in again before continuing.", true);
+            return;
+          }
+
+          const employee = {
+            loginId: form.querySelector("#provLoginId").value.trim(),
+            name: form.querySelector("#provName").value.trim(),
+            mobile: form.querySelector("#provMobile").value.trim(),
+            contactEmail: form.querySelector("#provEmail").value.trim(),
+            role: form.querySelector("#provRole").value,
+            designation: form.querySelector("#provDesignation").value.trim(),
+            branchId: form.querySelector("#provBranch").value,
+            department: form.querySelector("#provDepartment").value.trim(),
+            reportsTo: form.querySelector("#provReportsTo").value.trim(),
+            monthlyTarget: Number(form.querySelector("#provMonthlyTarget").value),
+            confirmProduction: form.querySelector("#provProductionConfirm").checked,
+            confirmProjectId: form.querySelector("#provProjectConfirm").value.trim()
+          };
+
+          if (!Number.isFinite(employee.monthlyTarget) || employee.monthlyTarget < 0) {
+            setStatus("Enter a valid monthly lead target.", true);
+            return;
+          }
+
+          if (!employee.confirmProduction) {
+            setStatus("Production confirmation is required.", true);
+            return;
+          }
+
+          if (employee.confirmProjectId !== "gen-lang-client-0724026716") {
+            setStatus("Production Project ID does not match. No request was submitted.", true);
+            return;
+          }
+
+          submitBtn.disabled = true;
+          checkBtn.disabled = true;
+          cancelBtn.disabled = true;
+          setStatus("Authenticating Admin session and submitting the provisioning request...");
+
+          try {
+            const idToken = await state.user.getIdToken();
+
+            requestStarted = true;
+            modalEl.dataset.provisioningInFlight = "true";
+            setStatus("Provisioning request submitted. Keep this window open until the result appears.");
+
+            const response = await fetch(`${bridgeUrl}/provision`, {
+              method: "POST",
+              mode: "cors",
+              cache: "no-store",
+              credentials: "omit",
+              targetAddressSpace: "loopback",
+              headers: {
+                "Content-Type": "application/json",
+                "Authorization": `Bearer ${idToken}`,
+                "X-FLMS-Bridge-Request": "1"
+              },
+              body: JSON.stringify(employee)
+            });
+
+            const result = await response.json().catch(() => ({}));
+            modalEl.dataset.provisioningInFlight = "false";
+
+            if (!response.ok || result.success !== true) {
+              throw new Error(result.error || result.message || `Bridge returned HTTP ${response.status}.`);
+            }
+
+            if (!result.tempPassword) {
+              throw new Error("The request returned without a temporary password. Do not retry. Inspect the provisioning operation from the authorized CLI.");
+            }
+
+            oneTimePassword = String(result.tempPassword);
+            const auditRecorded = result.auditRecorded === true;
+            const auditBannerStyle = auditRecorded
+              ? "padding:14px;border:1px solid #86efac;background:#f0fdf4;border-radius:10px;color:#166534;"
+              : "padding:14px;border:1px solid #fdba74;background:#fff7ed;border-radius:10px;color:#9a3412;";
+            const auditHeading = auditRecorded
+              ? "Employee account created"
+              : "Account created - audit warning";
+            const auditMessage = auditRecorded
+              ? "Both local and Firestore audit records were confirmed."
+              : "The account was created, but one or more audit destinations did not confirm recording. Do not retry. Contact the Primary Owner and inspect the audit records.";
+            const safePassword = esc(oneTimePassword);
+            const safeUid = esc(result.uid || "Not returned");
+            const safeOperationId = esc(result.operationId || result.opId || "Not returned");
+
+            modalEl.innerHTML = `
+              <div style="padding:4px 0;">
+                <div style="${auditBannerStyle}">
+                  <strong>${auditHeading}</strong>
+                  <p style="margin:6px 0 0;font-size:13px;">${auditMessage}</p>
+                  <p style="margin:6px 0 0;font-size:13px;">The temporary password is displayed below. Share it securely and do not store it in public messages or documents.</p>
+                </div>
+
+                <div style="margin-top:14px;">
+                  <label class="field-label" for="provOneTimePassword">Temporary Password (one-time display)</label>
+                  <input id="provOneTimePassword" class="input" type="text" readonly value="${safePassword}" />
+                </div>
+
+                <div style="margin-top:10px;font-size:12px;line-height:1.7;color:#475569;">
+                  <div><strong>UID:</strong> ${safeUid}</div>
+                  <div><strong>Operation ID:</strong> ${safeOperationId}</div>
+                </div>
+
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+                  <button id="btnCopyOneTimePassword" type="button" class="btn btn-secondary">Copy Password</button>
+                  <button id="btnCloseProvisionResult" type="button" class="btn btn-primary">Close</button>
+                </div>
+                <p id="provCopyStatus" role="status" style="font-size:12px;color:#475569;"></p>
+              </div>
+            `;
+
+            passwordInput = modalEl.querySelector("#provOneTimePassword");
+            const copyBtn = modalEl.querySelector("#btnCopyOneTimePassword");
+            const copyStatus = modalEl.querySelector("#provCopyStatus");
+
+            copyBtn.addEventListener("click", async () => {
+              try {
+                await navigator.clipboard.writeText(oneTimePassword);
+                copyStatus.textContent = "Password copied. Share it securely.";
+              } catch {
+                passwordInput.focus();
+                passwordInput.select();
+                copyStatus.textContent = "Clipboard access unavailable. The password is selected for manual copying.";
+              }
+            });
+
+            modalEl.querySelector("#btnCloseProvisionResult").addEventListener("click", () => {
+              passwordInput.value = "";
+              close();
+            });
+
+          } catch (error) {
+            modalEl.dataset.provisioningInFlight = "false";
+            setStatus(
+              requestStarted
+                ? "The request may have reached the provisioning service. Do not retry or create the same Login ID again. Inspect its operation status using the authorized CLI. Details: " + (error.message || "Unknown error")
+                : "The request was not submitted. Correct the issue and try again. Details: " + (error.message || "Unknown error"),
+              true
+            );
+
+            if (!requestStarted) {
+              submitBtn.disabled = false;
+              cancelBtn.disabled = false;
+              checkBtn.disabled = false;
+            }
+          }
+        });
+
+        setStatus("Click Check Connection to contact the local FLMS Bridge. Chrome may ask permission for Loopback Network access.");
+
+        return () => {
+          oneTimePassword = '';
+
+          if (passwordInput) {
+            passwordInput.value = '';
+            passwordInput = null;
+          }
+
+          const remainingPassword = modalEl.querySelector("#provOneTimePassword");
+          if (remainingPassword) { remainingPassword.value = ""; remainingPassword.removeAttribute("value"); }
+
+          modalEl.dataset.provisioningInFlight = 'false';
+        };
       }
     );
   });
-
 
   // Edit Employee Modal (with Owner-Protected Admin Privilege Governance)
   container.querySelectorAll(".btn-edit-emp").forEach((btn) => {

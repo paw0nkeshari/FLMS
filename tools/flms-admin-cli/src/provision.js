@@ -26,7 +26,8 @@ export async function executeProvisioning({
   reportsTo = 'Branch Manager',
   monthlyTarget = 20,
   dryRun = false,
-  operationId: customOperationId = ''
+  operationId: customOperationId = '',
+  displayTempPassword = true
 }) {
   const operationId =
     customOperationId || `OP-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -234,7 +235,11 @@ export async function executeProvisioning({
     console.log(`Login ID:           ${normId}`);
     console.log(`Synthetic Email:    ${authEmail}`);
     console.log(`Assigned UID:       ${newUid}`);
-    console.log(`Temporary Password: ${tempPassword}`);
+    if (displayTempPassword) {
+      console.log(`Temporary Password: ${tempPassword}`);
+    } else {
+      console.log('Temporary Password: [returned once to authenticated Admin Panel]');
+    }
     console.log(
       'IMPORTANT: Provide this temporary password securely to the employee. It will not be shown again.'
     );

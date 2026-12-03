@@ -5,6 +5,7 @@ import { DEFAULT_PROJECT_ID, getProjectId, getDatabaseId } from './firebase.js';
 import { executeProvisioning } from './provision.js';
 import { getProvisioningStatus, recoverProvisioningOperation } from './recovery.js';
 import { runReadOnlyDoctor } from './doctor.js';
+import { startLocalBridge } from './local-bridge.js';
 
 function createLinePrompter() {
   const rl = readline.createInterface({
@@ -149,6 +150,11 @@ async function main() {
 
   try {
     switch (rawCommand) {
+      case 'bridge': {
+        prompter.close();
+        await startLocalBridge();
+        break;
+      }
       case 'doctor': {
         prompter.close();
         if (args.includes('--execute')) {

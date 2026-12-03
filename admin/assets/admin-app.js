@@ -90,6 +90,13 @@ const toast = (msg) => {
 
 let modalCleanup = null;
 function closeModal() {
+  const modalBody = $("adminModalBody");
+
+  if (modalBody?.dataset.provisioningInFlight === "true") {
+    toast("Employee provisioning is in progress. Keep this window open until the result appears.");
+    return;
+  }
+
   const bd = $("adminModalBackdrop");
   if (bd) bd.classList.remove("open");
   if (modalCleanup) {
@@ -99,6 +106,13 @@ function closeModal() {
 }
 
 function openModal(title, bodyHtml, onBind) {
+  const currentModalBody = $("adminModalBody");
+
+  if (currentModalBody?.dataset.provisioningInFlight === "true") {
+    toast("Employee provisioning is in progress. Keep this window open until the result appears.");
+    return;
+  }
+
   closeModal();
   $("adminModalTitle").textContent = title;
   $("adminModalBody").innerHTML = bodyHtml;
