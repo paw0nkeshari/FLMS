@@ -2,8 +2,12 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.firebase.FlmsErrorMapper
 import com.example.data.local.PendingFormEntity
 import com.example.data.model.DocType
+import com.example.data.model.DynamicFieldDefinition
+import com.example.data.model.DynamicFormEvaluator
+import com.example.data.model.LoanCatalogItem
 import com.example.data.model.UiFieldRule
 import com.example.data.repository.LeadSaveOutcome
 import com.example.data.repository.LeadSubmissionGateway
@@ -16,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import org.json.JSONObject
 
 data class AddLeadFormState(
     val pendingFormId: String? = null,
@@ -47,10 +52,13 @@ data class AddLeadFormState(
     val productType: String = "",
     val productCategory: String = "",
     val product: String = "",
+    val scheme: String = "",
     val productCode: String = "",
     val purpose: String = "",
     val subPurpose: String = "",
     val loanAmountInput: String = "",
+    // Dynamic admin-defined custom fields
+    val customFields: Map<String, String> = emptyMap(),
     // Step 4: Upload
     val documents: Map<DocType, PendingDocumentDraft> = emptyMap(),
     val kycConsentGiven: Boolean = false,
@@ -76,7 +84,9 @@ data class AddLeadFormState(
             latitude != null ||
             productType.isNotBlank() ||
             product.isNotBlank() ||
+            scheme.isNotBlank() ||
             loanAmountInput.isNotBlank() ||
+            customFields.values.any { it.isNotBlank() } ||
             documents.isNotEmpty()
 
     val hasAnyKycAttachment: Boolean
@@ -152,13 +162,16 @@ class AddLeadViewModel(
     }
 
     fun updateProductType(v: String) = _formState.update {
-        it.copy(productType = v, productCategory = "", product = "", productCode = "", purpose = "", subPurpose = "", errorMessage = null)
+        it.copy(productType = v, productCategory = "", product = "", scheme = "", productCode = "", purpose = "", subPurpose = "", errorMessage = null)
     }
     fun updateProductCategory(v: String) = _formState.update {
-        it.copy(productCategory = v, product = "", productCode = "", purpose = "", subPurpose = "", errorMessage = null)
+        it.copy(productCategory = v, product = "", scheme = "", productCode = "", purpose = "", subPurpose = "", errorMessage = null)
     }
     fun updateProduct(product: String, code: String) = _formState.update {
-        it.copy(product = product, productCode = code, purpose = "", subPurpose = "", errorMessage = null)
+        it.copy(product = product, scheme = "", productCode = code, purpose = "", subPurpose = "", errorMessage = null)
+    }
+    fun updateScheme(v: String) = _formState.update {
+        it.copy(scheme = v, errorMessage = null)
     }
     fun updatePurpose(v: String) = _formState.update {
         it.copy(purpose = v, subPurpose = "", errorMessage = null)
@@ -166,6 +179,10 @@ class AddLeadViewModel(
     fun updateSubPurpose(v: String) = _formState.update { it.copy(subPurpose = v, errorMessage = null) }
     fun updateLoanAmount(v: String) = _formState.update {
         it.copy(loanAmountInput = v.filter { ch -> ch.isDigit() }.take(9), errorMessage = null)
+    }
+    fun updateCustomField(key: String, value: String) = _formState.update {
+        val next = if (value.isEmpty()) it.customFields - key else it.customFields + (key to value)
+        it.copy(customFields = next, errorMessage = null)
     }
 
     fun attachDocument(draft: PendingDocumentDraft) = _formState.update {
@@ -204,6 +221,17 @@ class AddLeadViewModel(
                 )
             }
         }
+        val parsedCustomFields = mutableMapOf<String, String>()
+        runCatching {
+            if (entity.customFieldsJson.isNotBlank() && entity.customFieldsJson != "{}") {
+                val json = JSONObject(entity.customFieldsJson)
+                val keys = json.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    parsedCustomFields[k] = json.optString(k, "")
+                }
+            }
+        }
         _formState.value = AddLeadFormState(
             pendingFormId = entity.pendingId,
             currentStep = entity.currentStep.coerceIn(1, 4),
@@ -230,10 +258,12 @@ class AddLeadViewModel(
             productType = entity.productType,
             productCategory = entity.productCategory,
             product = entity.product,
+            scheme = entity.scheme,
             productCode = entity.productCode,
             purpose = entity.purpose,
             subPurpose = entity.subPurpose,
             loanAmountInput = entity.loanAmountInput,
+            customFields = parsedCustomFields,
             documents = parsedDocs,
             kycConsentGiven = entity.kycConsentGiven
         )
@@ -267,10 +297,12 @@ class AddLeadViewModel(
             productType = s.productType,
             productCategory = s.productCategory,
             product = s.product,
+            scheme = s.scheme,
             productCode = s.productCode,
             purpose = s.purpose,
             subPurpose = s.subPurpose,
             loanAmountInput = s.loanAmountInput,
+            customFields = s.customFields,
             kycConsentGiven = s.kycConsentGiven,
             documents = s.documents.values.toList()
         )
@@ -283,13 +315,46 @@ class AddLeadViewModel(
                 onSaved(pendingId)
             }.onFailure { err ->
                 _formState.update {
-                    it.copy(errorMessage = err.localizedMessage ?: "Failed to save pending form")
+                    it.copy(errorMessage = FlmsErrorMapper.toUserMessage(err, "Failed to save pending form"))
                 }
             }
         }
     }
 
-    fun validateAndAdvanceFromStep1(fieldRules: Map<String, UiFieldRule> = emptyMap()): Boolean {
+    private fun validateDynamicFieldsForSection(
+        section: String,
+        dynamicFields: List<DynamicFieldDefinition>,
+        userRole: String
+    ): String? {
+        if (dynamicFields.isEmpty()) return null
+        val s = _formState.value
+        val combinedValues = buildMap {
+            putAll(s.customFields)
+            put("customerName", s.customerName)
+            put("mobile", s.mobile)
+            put("entityType", s.entityType)
+            put("productType", s.productType)
+            put("product", s.product)
+            put("scheme", s.scheme)
+            put("branchId", s.branchId)
+            put("area", s.area)
+            put("state", s.state)
+            put("district", s.district)
+        }
+        for (def in dynamicFields.filter { it.section.equals(section, ignoreCase = true) }.sortedBy { it.order }) {
+            if (!DynamicFormEvaluator.isFieldVisible(def, userRole, combinedValues, platform = "ANDROID")) continue
+            val value = s.customFields[def.key] ?: def.defaultValue
+            val validationErr = DynamicFormEvaluator.validateFieldValue(def, value)
+            if (validationErr != null) return validationErr
+        }
+        return null
+    }
+
+    fun validateAndAdvanceFromStep1(
+        fieldRules: Map<String, UiFieldRule> = emptyMap(),
+        dynamicFields: List<DynamicFieldDefinition> = emptyList(),
+        userRole: String = ""
+    ): Boolean {
         val s = _formState.value
         val panRule = fieldRules["lead.panNumber"]
         val dsaRule = fieldRules["lead.dsaId"]
@@ -310,7 +375,7 @@ class AddLeadViewModel(
             s.entityType.isBlank() -> "Select entity type"
             s.premisesType.isBlank() -> "Select premises type"
             s.businessLocation.isBlank() -> "Select business location"
-            else -> null
+            else -> validateDynamicFieldsForSection("STEP_1", dynamicFields, userRole)
         }
         return if (err != null) {
             _formState.update { it.copy(errorMessage = err) }
@@ -321,7 +386,11 @@ class AddLeadViewModel(
         }
     }
 
-    fun validateAndAdvanceFromStep2(fieldRules: Map<String, UiFieldRule> = emptyMap()): Boolean {
+    fun validateAndAdvanceFromStep2(
+        fieldRules: Map<String, UiFieldRule> = emptyMap(),
+        dynamicFields: List<DynamicFieldDefinition> = emptyList(),
+        userRole: String = ""
+    ): Boolean {
         val s = _formState.value
         val geoVisible = fieldRules["lead.geography"]?.visible ?: true
         val geoRequired = fieldRules["lead.geography"]?.required ?: true
@@ -333,7 +402,7 @@ class AddLeadViewModel(
             (geoVisible && geoRequired) && s.city.trim().isBlank() -> "Enter city"
             (geoVisible && geoRequired) && s.state.isBlank() -> "Select state"
             (geoVisible && geoRequired) && s.district.isBlank() -> "Select district"
-            else -> null
+            else -> validateDynamicFieldsForSection("STEP_2", dynamicFields, userRole)
         }
         return if (err != null) {
             _formState.update { it.copy(errorMessage = err) }
@@ -344,7 +413,11 @@ class AddLeadViewModel(
         }
     }
 
-    fun validateAndAdvanceFromStep3(): Boolean {
+    fun validateAndAdvanceFromStep3(
+        selectedProductItem: LoanCatalogItem? = null,
+        dynamicFields: List<DynamicFieldDefinition> = emptyList(),
+        userRole: String = ""
+    ): Boolean {
         val s = _formState.value
         val amount = s.loanAmountInput.toLongOrNull() ?: 0L
         val err = when {
@@ -355,7 +428,9 @@ class AddLeadViewModel(
             s.subPurpose.isBlank() -> "Select sub-purpose"
             amount < 10_000L -> "Enter loan amount (minimum ₹10,000)"
             amount > 500_000_000L -> "Loan amount exceeds maximum ₹50,00,00,000"
-            else -> null
+            selectedProductItem != null && selectedProductItem.validateAmount(amount) != null ->
+                selectedProductItem.validateAmount(amount)
+            else -> validateDynamicFieldsForSection("STEP_3", dynamicFields, userRole)
         }
         return if (err != null) {
             _formState.update { it.copy(errorMessage = err) }
@@ -368,9 +443,12 @@ class AddLeadViewModel(
 
     fun submitLead(
         ownerName: String,
+        dynamicFields: List<DynamicFieldDefinition> = emptyList(),
+        userRole: String = "",
         onComplete: (LeadSaveOutcome) -> Unit
     ) {
         val s = _formState.value
+        val step4Err = validateDynamicFieldsForSection("STEP_4", dynamicFields, userRole)
         val err = when {
             !s.documents.containsKey(DocType.LIVE_PROFILE_PHOTO) ->
                 "Capture live profile photo using camera"
@@ -378,6 +456,7 @@ class AddLeadViewModel(
                 "Capture live business visit photo using camera"
             s.hasAnyKycAttachment && !s.kycConsentGiven ->
                 "Confirm customer consent for the attached KYC documents"
+            step4Err != null -> step4Err
             else -> null
         }
         if (err != null) {
@@ -399,10 +478,10 @@ class AddLeadViewModel(
             branchName = s.branchName,
             area = s.area,
             addressLine = s.addressLine.trim(),
-            pinCode = s.pinCode.ifBlank { "400001" },
-            city = s.city.trim().ifBlank { "Mumbai" },
-            state = s.state.ifBlank { "Maharashtra" },
-            district = s.district.ifBlank { "Mumbai" },
+            pinCode = s.pinCode.trim(),
+            city = s.city.trim(),
+            state = s.state.trim(),
+            district = s.district.trim(),
             latitude = s.latitude,
             longitude = s.longitude,
             gpsAccuracyMeters = s.gpsAccuracyMeters,
@@ -410,10 +489,12 @@ class AddLeadViewModel(
             productType = s.productType,
             productCategory = s.productCategory,
             product = s.product,
+            scheme = s.scheme.trim(),
             productCode = s.productCode.ifBlank { "BL" },
             purpose = s.purpose,
             subPurpose = s.subPurpose,
             loanAmount = s.loanAmountInput.toLongOrNull() ?: 0L,
+            customFields = s.customFields,
             kycConsentGiven = s.kycConsentGiven,
             documents = s.documents.values.toList()
         )
@@ -435,7 +516,7 @@ class AddLeadViewModel(
                 _formState.update {
                     it.copy(
                         isSaving = false,
-                        errorMessage = e.localizedMessage ?: "Failed to save lead. Please retry."
+                        errorMessage = FlmsErrorMapper.toUserMessage(e, "Failed to save lead. Please retry.")
                     )
                 }
             }

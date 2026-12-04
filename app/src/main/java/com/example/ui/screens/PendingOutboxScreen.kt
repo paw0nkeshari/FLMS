@@ -57,17 +57,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.OfflineLeadEntity
+import com.example.data.local.OfflineTaskEntity
 import com.example.data.model.DocType
 import com.example.data.model.FlmsFormatters
+import com.example.data.model.TaskPriority
+import com.example.data.model.TaskType
 import com.example.ui.components.FlmsAvatarCircle
 import com.example.ui.components.FlmsBackButton
 import com.example.ui.components.FlmsCard
 import com.example.ui.components.FlmsEmptyState
 import com.example.ui.components.FlmsHeaderContainer
 import com.example.ui.components.StatusPill
+import com.example.ui.components.TaskTypeBadge
 import com.example.ui.theme.FlmsApricot
 import com.example.ui.theme.LocalFlmsColors
 import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -114,13 +119,15 @@ private fun formatFileSize(bytes: Long): String {
 @Composable
 fun PendingOutboxScreen(
     offlineLeads: List<OfflineLeadEntity>,
+    offlineTasks: List<OfflineTaskEntity> = emptyList(),
     isOnline: Boolean,
     isSyncing: Boolean,
     syncingLeadId: String?,
     onBack: () -> Unit,
     onSyncAll: () -> Unit,
     onSyncSingle: (String) -> Unit,
-    onDeleteOfflineLead: (String) -> Unit
+    onDeleteOfflineLead: (String) -> Unit,
+    onDeleteOfflineTask: (String) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -128,7 +135,8 @@ fun PendingOutboxScreen(
     var reviewingLead by remember { mutableStateOf<OfflineLeadEntity?>(null) }
     var deletingLead by remember { mutableStateOf<OfflineLeadEntity?>(null) }
 
-    val canSyncAny = isOnline && offlineLeads.isNotEmpty() && !isSyncing && syncingLeadId == null
+    val totalQueued = offlineLeads.size + offlineTasks.size
+    val canSyncAny = isOnline && totalQueued > 0 && !isSyncing && syncingLeadId == null
 
     Column(
         modifier = Modifier
@@ -158,7 +166,7 @@ fun PendingOutboxScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${offlineLeads.size} lead${if (offlineLeads.size == 1) "" else "s"} saved locally in Room",
+                            text = "${offlineLeads.size} lead${if (offlineLeads.size == 1) "" else "s"}, ${offlineTasks.size} task${if (offlineTasks.size == 1) "" else "s"} saved locally",
                             style = MaterialTheme.typography.bodySmall,
                             color = semantic.onHeaderMuted,
                             maxLines = 1,
@@ -199,12 +207,13 @@ fun PendingOutboxScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                val failedCount = offlineLeads.count { it.syncStatus == "SYNC_FAILED" }
+                val failedCount = offlineLeads.count { it.syncStatus == "SYNC_FAILED" } +
+                    offlineTasks.count { it.syncStatus == "SYNC_FAILED" }
                 Text(
                     text = when {
-                        offlineLeads.isEmpty() -> "All local leads are synced"
+                        totalQueued == 0 -> "All local items are synced"
                         failedCount > 0 -> "$failedCount need attention · Tap Review or Sync"
-                        else -> "Queued for Firestore upload"
+                        else -> "Queued for cloud upload"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = semantic.onHeaderMuted,
@@ -286,27 +295,57 @@ fun PendingOutboxScreen(
                 }
             }
 
-            if (offlineLeads.isEmpty()) {
+            if (offlineLeads.isEmpty() && offlineTasks.isEmpty()) {
                 item(key = "outbox_empty") {
                     FlmsEmptyState(
                         icon = Icons.Outlined.CloudDone,
                         title = "Pending Outbox is empty",
-                        subtitle = "Locally saved leads waiting to sync to Firestore will appear here.",
+                        subtitle = "Locally saved leads and offline tasks waiting to sync will appear here.",
                         modifier = Modifier.testTag("outbox_empty_state")
                     )
                 }
             } else {
-                items(offlineLeads, key = { it.localId }) { entity ->
-                    OutboxLeadCard(
-                        entity = entity,
-                        isOnline = isOnline,
-                        isSyncingAll = isSyncing,
-                        isThisSyncing = syncingLeadId == entity.localId,
-                        anySingleSyncing = syncingLeadId != null,
-                        onReview = { reviewingLead = entity },
-                        onSyncNow = { onSyncSingle(entity.localId) },
-                        onDeleteClick = { deletingLead = entity }
-                    )
+                if (offlineLeads.isNotEmpty()) {
+                    item(key = "outbox_leads_header") {
+                        Text(
+                            text = "Queued Leads (${offlineLeads.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    items(offlineLeads, key = { it.localId }) { entity ->
+                        OutboxLeadCard(
+                            entity = entity,
+                            isOnline = isOnline,
+                            isSyncingAll = isSyncing,
+                            isThisSyncing = syncingLeadId == entity.localId,
+                            anySingleSyncing = syncingLeadId != null,
+                            onReview = { reviewingLead = entity },
+                            onSyncNow = { onSyncSingle(entity.localId) },
+                            onDeleteClick = { deletingLead = entity }
+                        )
+                    }
+                }
+                if (offlineTasks.isNotEmpty()) {
+                    item(key = "outbox_tasks_header") {
+                        Text(
+                            text = "Queued Tasks (${offlineTasks.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = if (offlineLeads.isNotEmpty()) 6.dp else 0.dp)
+                        )
+                    }
+                    items(offlineTasks, key = { "task_${it.localId}" }) { task ->
+                        OutboxTaskCard(
+                            entity = task,
+                            isOnline = isOnline,
+                            isSyncingAll = isSyncing,
+                            onSyncAll = onSyncAll,
+                            onDeleteClick = { onDeleteOfflineTask(task.localId) }
+                        )
+                    }
                 }
             }
         }
@@ -604,10 +643,36 @@ private fun OutboxReviewDialog(
                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
                 ReviewSectionHeader("Loan & KYC")
                 ReviewFieldRow("Product", "${entity.product.ifBlank { "—" }} (${entity.productCode.ifBlank { "—" }})")
+                if (entity.scheme.isNotBlank()) {
+                    ReviewFieldRow("Scheme", entity.scheme)
+                }
                 ReviewFieldRow("Type / Category", listOf(entity.productType, entity.productCategory).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "—" })
                 ReviewFieldRow("Purpose", listOf(entity.purpose, entity.subPurpose).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "—" })
                 ReviewFieldRow("Loan Amount", FlmsFormatters.formatInr(entity.loanAmount))
                 ReviewFieldRow("KYC Consent", if (entity.kycConsentGiven) "Provided" else "Not attached / Optional")
+
+                val customMap = remember(entity.customFieldsJson) {
+                    buildMap {
+                        if (entity.customFieldsJson.isNotBlank() && entity.customFieldsJson != "{}") {
+                            runCatching {
+                                val obj = JSONObject(entity.customFieldsJson)
+                                val keys = obj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val v = obj.optString(k, "")
+                                    if (v.isNotBlank()) put(k, v)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (customMap.isNotEmpty()) {
+                    HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
+                    ReviewSectionHeader("Additional Form Fields")
+                    customMap.forEach { (k, v) ->
+                        ReviewFieldRow(k.replace("_", " ").replaceFirstChar { it.uppercase() }, v)
+                    }
+                }
 
                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
                 ReviewSectionHeader("Attached Local Documents (${docs.size})")
@@ -702,5 +767,97 @@ private fun ReviewFieldRow(label: String, value: String) {
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(0.58f)
         )
+    }
+}
+
+@Composable
+private fun OutboxTaskCard(
+    entity: OfflineTaskEntity,
+    isOnline: Boolean,
+    isSyncingAll: Boolean,
+    onSyncAll: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    val semantic = LocalFlmsColors.current
+    val taskType = TaskType.fromCode(entity.taskType)
+    val priority = TaskPriority.fromCode(entity.priority)
+    val isFailed = entity.syncStatus == "SYNC_FAILED"
+
+    FlmsCard(
+        cornerRadius = 20.dp,
+        modifier = Modifier.testTag("outbox_task_card_${entity.localId}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TaskTypeBadge(type = taskType)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = entity.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = listOfNotNull(
+                        entity.dueLabel.takeIf { it.isNotBlank() },
+                        priority.label,
+                        entity.leadNumber.ifBlank { entity.customerName }.takeIf { it.isNotBlank() }
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            StatusPill(
+                text = if (isFailed) "Sync failed" else "Queued",
+                bg = if (isFailed) semantic.dangerBg else semantic.warningBg,
+                fg = if (isFailed) semantic.dangerFg else semantic.warningFg
+            )
+        }
+        if (!entity.lastSyncError.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = entity.lastSyncError,
+                style = MaterialTheme.typography.bodySmall,
+                color = semantic.dangerFg
+            )
+        }
+        HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onSyncAll,
+                enabled = isOnline && !isSyncingAll,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+            ) {
+                Text("Sync Task Now")
+            }
+            IconButton(
+                onClick = onDeleteClick,
+                enabled = !isSyncingAll,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("outbox_delete_task_${entity.localId}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "Delete offline task",
+                    tint = semantic.dangerFg
+                )
+            }
+        }
     }
 }

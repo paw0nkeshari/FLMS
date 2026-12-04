@@ -57,7 +57,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.auth.AuthHelper
 import com.example.auth.BiometricReadiness
+import com.example.data.firebase.FlmsErrorMapper
 import com.example.data.preferences.UserPreferencesRepository
+import com.example.ui.components.FlmsBannerCard
 import com.example.ui.components.FlmsCard
 import com.example.ui.components.FlmsLabeledTextField
 import com.example.ui.components.FlmsOutlinedButton
@@ -108,7 +110,7 @@ fun LoginScreen(
             result.onSuccess { resolvedEmail ->
                 onAuthSuccess(resolvedEmail)
             }.onFailure { err ->
-                errorMessage = err.localizedMessage ?: "Sign in failed"
+                errorMessage = FlmsErrorMapper.toUserMessage(err, "Sign in failed. Please check your credentials and connection.")
             }
         }
     }
@@ -261,20 +263,11 @@ fun LoginScreen(
                     }
 
                     if (errorMessage != null) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp),
-                            color = semantic.dangerBg,
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text(
-                                text = errorMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = semantic.dangerFg,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
+                        FlmsBannerCard(
+                            message = errorMessage.orEmpty(),
+                            isError = true,
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -448,7 +441,7 @@ fun LoginScreen(
                             res.onSuccess {
                                 resetFeedback = "Reset request sent to Admin Control Panel. Contact your Administrator for your temporary password."
                             }.onFailure { err ->
-                                resetError = err.localizedMessage ?: "Unable to submit reset request."
+                                resetError = FlmsErrorMapper.toUserMessage(err, "Unable to submit reset request. Check your connection and try again.")
                             }
                         }
                     },

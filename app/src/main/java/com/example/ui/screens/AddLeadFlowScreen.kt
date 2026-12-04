@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AreaConfig
 import com.example.data.model.BranchConfig
 import com.example.data.model.DsaPartner
+import com.example.data.model.FormSchemaDoc
 import com.example.data.model.GeoCountry
 import com.example.data.model.GeoDistrict
 import com.example.data.model.GeoState
@@ -64,12 +65,16 @@ fun AddLeadFlowScreen(
     geoDistricts: List<GeoDistrict> = emptyList(),
     masterOptions: List<MasterOption> = emptyList(),
     resolvedUiFields: Map<String, UiFieldRule> = emptyMap(),
+    formSchema: FormSchemaDoc? = null,
+    userRole: String = "",
+    userBranchId: String = "",
     ownerName: String,
     onBranchSelected: (BranchConfig) -> Unit,
     onLeadSaved: (LeadSaveOutcome) -> Unit,
     onSavedPending: () -> Unit,
     onExitFlow: () -> Unit
 ) {
+    val dynamicFields = formSchema?.fields.orEmpty()
     val state by addLeadViewModel.formState.collectAsStateWithLifecycle()
     val semantic = LocalFlmsColors.current
     var showPendingSaveDialog by remember { mutableStateOf(false) }
@@ -188,7 +193,9 @@ fun AddLeadFlowScreen(
                     viewModel = addLeadViewModel,
                     dsaPartners = dsaPartners,
                     masterOptions = masterOptions,
-                    resolvedUiFields = resolvedUiFields
+                    resolvedUiFields = resolvedUiFields,
+                    dynamicFields = dynamicFields,
+                    userRole = userRole
                 )
                 2 -> AddLeadStep2Content(
                     state = state,
@@ -198,6 +205,8 @@ fun AddLeadFlowScreen(
                     geoStates = geoStates,
                     geoDistricts = geoDistricts,
                     resolvedUiFields = resolvedUiFields,
+                    dynamicFields = dynamicFields,
+                    userRole = userRole,
                     onBranchSelected = onBranchSelected,
                     viewModel = addLeadViewModel
                 )
@@ -205,11 +214,16 @@ fun AddLeadFlowScreen(
                     state = state,
                     loanCatalog = loanCatalog,
                     resolvedUiFields = resolvedUiFields,
+                    dynamicFields = dynamicFields,
+                    userRole = userRole,
+                    userBranchId = userBranchId,
                     viewModel = addLeadViewModel
                 )
                 4 -> AddLeadStep4Content(
                     state = state,
                     resolvedUiFields = resolvedUiFields,
+                    dynamicFields = dynamicFields,
+                    userRole = userRole,
                     viewModel = addLeadViewModel
                 )
             }
@@ -247,7 +261,13 @@ fun AddLeadFlowScreen(
                 if (state.currentStep == 1) {
                     FlmsPrimaryButton(
                         text = "Next",
-                        onClick = { addLeadViewModel.validateAndAdvanceFromStep1(resolvedUiFields) },
+                        onClick = {
+                            addLeadViewModel.validateAndAdvanceFromStep1(
+                                fieldRules = resolvedUiFields,
+                                dynamicFields = dynamicFields,
+                                userRole = userRole
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "add_lead_next_button"
                     )
@@ -262,8 +282,24 @@ fun AddLeadFlowScreen(
                         FlmsPrimaryButton(
                             text = "Next",
                             onClick = {
-                                if (state.currentStep == 2) addLeadViewModel.validateAndAdvanceFromStep2(resolvedUiFields)
-                                else addLeadViewModel.validateAndAdvanceFromStep3()
+                                if (state.currentStep == 2) {
+                                    addLeadViewModel.validateAndAdvanceFromStep2(
+                                        fieldRules = resolvedUiFields,
+                                        dynamicFields = dynamicFields,
+                                        userRole = userRole
+                                    )
+                                } else {
+                                    val selectedItem = loanCatalog.firstOrNull { item ->
+                                        item.active && !item.archived &&
+                                            item.product == state.product &&
+                                            (state.scheme.isBlank() || item.scheme == state.scheme)
+                                    }
+                                    addLeadViewModel.validateAndAdvanceFromStep3(
+                                        selectedProductItem = selectedItem,
+                                        dynamicFields = dynamicFields,
+                                        userRole = userRole
+                                    )
+                                }
                             },
                             modifier = Modifier.weight(1f),
                             testTag = "add_lead_next_button"
@@ -284,6 +320,8 @@ fun AddLeadFlowScreen(
                                 onClick = {
                                     addLeadViewModel.submitLead(
                                         ownerName = ownerName,
+                                        dynamicFields = dynamicFields,
+                                        userRole = userRole,
                                         onComplete = onLeadSaved
                                     )
                                 },

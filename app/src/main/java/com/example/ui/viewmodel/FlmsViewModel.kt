@@ -3,16 +3,20 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.firebase.FlmsErrorMapper
 import com.example.data.local.OfflineLeadEntity
+import com.example.data.local.OfflineTaskEntity
 import com.example.data.local.PendingFormEntity
 import com.example.data.model.AreaConfig
 import com.example.data.model.BranchConfig
 import com.example.data.model.DsaPartner
 import com.example.data.model.DsaPayoutStatus
+import com.example.data.model.DynamicFormEvaluator
 import com.example.data.model.EffectivePermissions
 import com.example.data.model.EmployeeProfile
 import com.example.data.model.FieldTask
 import com.example.data.model.FlmsAlert
+import com.example.data.model.FormSchemaDoc
 import com.example.data.model.GeoCountry
 import com.example.data.model.GeoDistrict
 import com.example.data.model.GeoState
@@ -183,6 +187,9 @@ class FlmsViewModel(
     val uiFieldConfigs: StateFlow<Map<String, UiFieldConfigDoc>> = repository.observeUiFieldConfigs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
+    val formSchema: StateFlow<FormSchemaDoc?> = repository.observeFormSchema()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
     val geoCountries: StateFlow<List<GeoCountry>> = repository.observeGeoCountries()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
@@ -208,8 +215,14 @@ class FlmsViewModel(
     val offlineLeads: StateFlow<List<OfflineLeadEntity>> = repository.observeOfflineLeads(currentUserId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
+    val offlineTasks: StateFlow<List<OfflineTaskEntity>> = repository.observeOfflineTasks(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
     val pendingForms: StateFlow<List<PendingFormEntity>> = repository.observePendingForms(currentUserId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val lastSyncMillis: StateFlow<Long> = preferences.lastSyncMillis
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0L)
 
     val branches: StateFlow<List<BranchConfig>> = repository.observeBranches()
         .catch { error ->
@@ -278,7 +291,7 @@ class FlmsViewModel(
         }
         viewModelScope.launch {
             isOnline.collect { online ->
-                if (online && offlineLeads.value.isNotEmpty() && !_isSyncing.value) {
+                if (online && (offlineLeads.value.isNotEmpty() || offlineTasks.value.isNotEmpty()) && !_isSyncing.value) {
                     syncOfflineLeads(silent = true)
                 }
             }
@@ -359,17 +372,29 @@ class FlmsViewModel(
         if (_isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
-            val result = repository.syncOfflineLeads(currentUserId)
+            val leadsResult = repository.syncOfflineLeads(currentUserId)
+            val tasksResult = repository.syncOfflineTasks(currentUserId)
             _isSyncing.value = false
-            result.onSuccess { count ->
-                if (count > 0) {
-                    _events.tryEmit("Synced $count offline lead${if (count == 1) "" else "s"} to cloud")
-                } else if (!silent) {
-                    _events.tryEmit("All leads are already synced")
+            val leadCount = leadsResult.getOrDefault(0)
+            val taskCount = tasksResult.getOrDefault(0)
+            if (leadsResult.isSuccess || tasksResult.isSuccess) {
+                preferences.setLastSyncMillis(System.currentTimeMillis())
+            }
+            val totalSynced = leadCount + taskCount
+            val failure = leadsResult.exceptionOrNull() ?: tasksResult.exceptionOrNull()
+            when {
+                totalSynced > 0 -> {
+                    val parts = buildList {
+                        if (leadCount > 0) add("$leadCount lead${if (leadCount == 1) "" else "s"}")
+                        if (taskCount > 0) add("$taskCount task${if (taskCount == 1) "" else "s"}")
+                    }.joinToString(" and ")
+                    _events.tryEmit("Synced $parts to cloud")
                 }
-            }.onFailure { err ->
-                if (!silent) {
-                    _events.tryEmit(err.localizedMessage ?: "Sync failed. Check connection and retry.")
+                failure != null && !silent -> {
+                    _events.tryEmit(FlmsErrorMapper.toUserMessage(failure, "Sync failed. Check connection and retry."))
+                }
+                !silent -> {
+                    _events.tryEmit("All outbox items are already synced")
                 }
             }
         }
@@ -382,10 +407,11 @@ class FlmsViewModel(
             val result = repository.syncSingleOfflineLead(currentUserId, localId)
             _syncingLeadId.value = null
             result.onSuccess { outcome ->
+                preferences.setLastSyncMillis(System.currentTimeMillis())
                 _events.tryEmit("Synced ${outcome.leadNumber} to Firestore")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to sync lead. Check connection and retry.")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to sync lead. Check connection and retry."))
             }
         }
     }
@@ -398,12 +424,20 @@ class FlmsViewModel(
         }
     }
 
+    fun deleteOfflineTask(localId: String) {
+        viewModelScope.launch {
+            repository.deleteOfflineTask(localId)
+                .onSuccess { _events.tryEmit("Removed offline task from outbox") }
+                .onFailure { _events.tryEmit("Failed to remove offline task") }
+        }
+    }
+
     fun toggleTaskCompleted(task: FieldTask) {
         viewModelScope.launch {
             val next = if (task.completed) TaskProgressStatus.OPEN else TaskProgressStatus.COMPLETED
             repository.updateTaskProgress(task.id, next, currentActorName())
                 .onFailure { err ->
-                    _events.tryEmit(err.localizedMessage ?: "Failed to update task")
+                    _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update task"))
                 }
         }
     }
@@ -412,7 +446,32 @@ class FlmsViewModel(
         viewModelScope.launch {
             repository.updateTaskProgress(task.id, newStatus, currentActorName(), note)
                 .onSuccess { _events.tryEmit("Task marked ${newStatus.label}") }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to update task") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update task")) }
+        }
+    }
+
+    fun rescheduleOrSnoozeTask(
+        task: FieldTask,
+        newDueTs: Timestamp,
+        newDueLabel: String,
+        isSnooze: Boolean,
+        reason: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.rescheduleOrSnoozeTask(
+                taskId = task.id,
+                actorName = currentActorName(),
+                newDueTs = newDueTs,
+                newDueLabel = newDueLabel,
+                isSnooze = isSnooze,
+                reason = reason
+            ).onSuccess {
+                _events.tryEmit(if (isSnooze) "Task snoozed until $newDueLabel" else "Task rescheduled to $newDueLabel")
+                onSuccess()
+            }.onFailure { err ->
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update task schedule"))
+            }
         }
     }
 
@@ -423,11 +482,14 @@ class FlmsViewModel(
         priority: TaskPriority,
         dueTimestamp: Timestamp,
         dueLabel: String,
+        leadId: String = "",
+        leadNumber: String = "",
+        customerName: String = "",
         onSuccess: () -> Unit = {}
     ) {
         val profile = (profileState.value as? UiState.Success)?.data
         viewModelScope.launch {
-            repository.createTask(
+            repository.createTaskOrQueueOffline(
                 ownerId = currentUserId,
                 ownerName = currentActorName(),
                 branchId = profile?.branchId.orEmpty(),
@@ -439,12 +501,16 @@ class FlmsViewModel(
                 taskType = taskType,
                 priority = priority,
                 dueTimestamp = dueTimestamp,
-                dueLabel = dueLabel
-            ).onSuccess {
-                _events.tryEmit("Task created")
+                dueLabel = dueLabel,
+                leadId = leadId,
+                leadNumber = leadNumber,
+                customerName = customerName
+            ).onSuccess { savedId ->
+                val isQueued = savedId.startsWith("offline_task_")
+                _events.tryEmit(if (isQueued) "Offline: task queued for sync" else "Task created")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to create task")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to create task"))
             }
         }
     }
@@ -464,7 +530,42 @@ class FlmsViewModel(
                 _events.tryEmit("Lead status updated to ${newStatus.label}")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to update lead status")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update lead status"))
+            }
+        }
+    }
+
+    fun updateLeadEditableFields(
+        lead: Lead,
+        customerName: String?,
+        mobile: String?,
+        panNumber: String?,
+        loanAmount: Long?,
+        area: String?,
+        pinCode: String?,
+        addressLine: String?,
+        scheme: String?,
+        customFields: Map<String, String>? = null,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            fieldOpsRepository.updateLeadEditableFields(
+                lead = lead,
+                actorName = currentActorName(),
+                customerName = customerName,
+                mobile = mobile,
+                panNumber = panNumber,
+                loanAmount = loanAmount,
+                area = area,
+                pinCode = pinCode,
+                addressLine = addressLine,
+                scheme = scheme,
+                customFields = customFields
+            ).onSuccess {
+                _events.tryEmit("Lead ${lead.leadNumber} updated")
+                onSuccess()
+            }.onFailure { err ->
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update lead fields"))
             }
         }
     }
@@ -483,7 +584,7 @@ class FlmsViewModel(
                 _events.tryEmit("Follow-up scheduled for $dueLabel")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to add follow-up")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to add follow-up"))
             }
         }
     }
@@ -509,7 +610,7 @@ class FlmsViewModel(
                 _events.tryEmit("EMI estimate attached to ${lead.leadNumber}")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to attach estimate")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to attach estimate"))
             }
         }
     }
@@ -530,7 +631,7 @@ class FlmsViewModel(
                 _events.tryEmit("${docDraft.docType.label} updated & queued for review")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to update document")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update document"))
             }
         }
     }
@@ -561,7 +662,7 @@ class FlmsViewModel(
                 _events.tryEmit("$channel outcome logged for ${lead.customerName}")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to log outcome")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to log outcome"))
             }
         }
     }
@@ -590,7 +691,7 @@ class FlmsViewModel(
                 _events.tryEmit("Disbursement & payout details saved")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to update disbursement")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update disbursement"))
             }
         }
     }
@@ -623,7 +724,7 @@ class FlmsViewModel(
                 _events.tryEmit("Site visit logged for ${lead.customerName}")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to log site visit")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to log site visit"))
             }
         }
     }
@@ -655,7 +756,7 @@ class FlmsViewModel(
                 notificationsEnabled = notificationsEnabled,
                 darkThemeEnabled = darkThemeEnabled
             ).onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Saved locally; cloud sync pending")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Saved locally; cloud sync pending"))
             }
         }
     }
@@ -672,23 +773,31 @@ class FlmsViewModel(
         photoLocalPath: String? = null,
         onSuccess: () -> Unit = {}
     ) {
+        val existing = (profileState.value as? UiState.Success)?.data
+        val isAdmin = effectivePermissions.value.isAdmin
+        val safeDesignation = if (isAdmin || existing == null) designation else existing.designation
+        val safeBranchId = if (isAdmin || existing == null) branchId else existing.branchId
+        val safeBranchName = if (isAdmin || existing == null) branchName else existing.branchName
+        val safeReportsTo = if (isAdmin || existing == null) reportsTo else existing.reportsTo
+        val safeMonthlyTarget = if (isAdmin || existing == null) monthlyTarget else existing.monthlyTarget
+
         viewModelScope.launch {
             repository.updateProfileDetails(
                 userId = currentUserId,
                 name = name,
                 mobile = mobile,
-                designation = designation,
-                branchId = branchId,
-                branchName = branchName,
-                reportsTo = reportsTo,
-                monthlyTarget = monthlyTarget,
+                designation = safeDesignation,
+                branchId = safeBranchId,
+                branchName = safeBranchName,
+                reportsTo = safeReportsTo,
+                monthlyTarget = safeMonthlyTarget,
                 photoBase64 = photoBase64,
                 photoLocalPath = photoLocalPath
             ).onSuccess {
                 _events.tryEmit("Profile updated")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to update profile")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update profile"))
             }
         }
     }
@@ -702,7 +811,7 @@ class FlmsViewModel(
             ).onSuccess {
                 _events.tryEmit(if (photoBase64.isBlank()) "Profile photo removed" else "Profile photo updated")
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to update profile photo")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update profile photo"))
             }
         }
     }
@@ -715,7 +824,7 @@ class FlmsViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Error observing $tag", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "Failed to load $tag"))
+            emit(UiState.Error(FlmsErrorMapper.toUserMessage(rootError, "Failed to load $tag")))
         }
 
     private fun unwrapStreamError(error: Throwable, tag: String) {

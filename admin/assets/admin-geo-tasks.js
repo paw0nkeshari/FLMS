@@ -27,7 +27,8 @@ import {
   normalizeLeadStatus,
   formatLeadStatusLabel,
   buildLeadMigrationPreview,
-  formatFirebaseError
+  formatFirebaseError,
+  slugifyMasterId
 } from "../../shared/flms-config.js";
 import {
   UI_FIELD_CATALOG,
@@ -251,51 +252,138 @@ export function renderGeographyModule(container, state, db, toast, openModal, ca
         const btn = modalEl.querySelector("#btnSaveGf");
         const errBox = modalEl.querySelector("#gfErr");
         btn?.addEventListener("click", async () => {
+          errBox.classList.add("hidden");
           const name = modalEl.querySelector("#gfName").value.trim();
           const code = modalEl.querySelector("#gfCode").value.trim().toUpperCase();
           const reason = modalEl.querySelector("#gfReason").value.trim();
-          if (name.length < 2 || code.length < 1 || reason.length < 3) {
-            errBox.textContent = "Valid name, code, and audit reason are required.";
+
+          if (name.length < 2 || name.length > 100) {
+            errBox.textContent = "Name must be between 2 and 100 characters.";
             errBox.classList.remove("hidden");
             return;
           }
-          const col = kind === "countries" ? "geo_countries" : kind === "states" ? "geo_states" : "geo_districts";
-          const payload = { name, code, updatedAt: serverTimestamp() };
-          if (kind === "states") {
-            const cid = modalEl.querySelector("#gfParent").value;
-            const cObj = countries.find((x) => x.id === cid);
-            payload.countryId = cid;
-            payload.countryName = cObj?.name || "India";
-          } else if (kind === "districts") {
-            const sid = modalEl.querySelector("#gfParent").value;
-            const sObj = states.find((x) => x.id === sid);
-            payload.stateId = sid;
-            payload.stateName = sObj?.name || "Maharashtra";
-            payload.countryId = sObj?.countryId || "country_in";
+          if (kind === "countries" && (code.length < 2 || code.length > 16)) {
+            errBox.textContent = "Country ISO code must be 2–16 characters (e.g., IN, US).";
+            errBox.classList.remove("hidden");
+            return;
           }
+          if (kind !== "countries" && (code.length < 1 || code.length > 20)) {
+            errBox.textContent = "Geographic code must be 1–20 characters.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          if (reason.length < 2) {
+            errBox.textContent = "Audit reason must be at least 2 characters.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+
+          const col = kind === "countries" ? "geo_countries" : kind === "states" ? "geo_states" : "geo_districts";
+          const payload = {
+            name,
+            code,
+            active: isEdit ? existing.active !== false : true,
+            archived: isEdit ? Boolean(existing.archived) : false,
+            updatedAt: serverTimestamp()
+          };
+
+          if (kind === "countries") {
+            const dup = countries.find(
+              (c) =>
+                c.id !== existing?.id &&
+                ((c.code || "").trim().toUpperCase() === code || (c.name || "").trim().toLowerCase() === name.toLowerCase())
+            );
+            if (dup) {
+              errBox.textContent = `Country "${dup.name} (${dup.code})" already exists.`;
+              errBox.classList.remove("hidden");
+              return;
+            }
+          } else if (kind === "states") {
+            const cid = modalEl.querySelector("#gfParent")?.value;
+            const cObj = countries.find((x) => x.id === cid);
+            if (!cObj || cObj.archived === true || cObj.active === false) {
+              errBox.textContent = "Select an active, non-archived parent Country first.";
+              errBox.classList.remove("hidden");
+              return;
+            }
+            const dup = states.find(
+              (s) =>
+                s.id !== existing?.id &&
+                s.countryId === cid &&
+                ((s.code || "").trim().toUpperCase() === code || (s.name || "").trim().toLowerCase() === name.toLowerCase())
+            );
+            if (dup) {
+              errBox.textContent = `State "${dup.name} (${dup.code})" already exists under ${cObj.name}.`;
+              errBox.classList.remove("hidden");
+              return;
+            }
+            payload.countryId = cid;
+            payload.countryName = cObj.name;
+          } else if (kind === "districts") {
+            const sid = modalEl.querySelector("#gfParent")?.value;
+            const sObj = states.find((x) => x.id === sid);
+            if (!sObj || sObj.archived === true || sObj.active === false) {
+              errBox.textContent = "Select an active, non-archived parent State first.";
+              errBox.classList.remove("hidden");
+              return;
+            }
+            const dup = districts.find(
+              (d) =>
+                d.id !== existing?.id &&
+                d.stateId === sid &&
+                (d.name || "").trim().toLowerCase() === name.toLowerCase()
+            );
+            if (dup) {
+              errBox.textContent = `District "${dup.name}" already exists under ${sObj.name}.`;
+              errBox.classList.remove("hidden");
+              return;
+            }
+            payload.stateId = sid;
+            payload.stateName = sObj.name;
+            payload.countryId = sObj.countryId || "country_in";
+          }
+
           btn.disabled = true;
           btn.textContent = "Saving...";
+          let savedId = existing?.id || "";
           try {
             if (isEdit) {
-              await updateDoc(doc(db, col, existing.id), payload);
-              await writeAuditLog(db, {
-                actorUid: state.user.uid, actorName: state.actorName, targetType: col.toUpperCase(), targetId: existing.id, action: "GEO_UPDATED", newValue: payload, reason, category: "BRANCH"
-              });
-              toast(`${name} updated.`);
+              await setDoc(doc(db, col, existing.id), payload, { merge: true });
             } else {
-              const ref = doc(collection(db, col));
-              await setDoc(ref, { ...payload, active: true, archived: false, createdAt: serverTimestamp() });
-              await writeAuditLog(db, {
-                actorUid: state.user.uid, actorName: state.actorName, targetType: col.toUpperCase(), targetId: ref.id, action: "GEO_CREATED", newValue: payload, reason, category: "BRANCH"
-              });
-              toast(`${name} added.`);
+              const prefix =
+                kind === "countries"
+                  ? "country"
+                  : kind === "states"
+                    ? "state"
+                    : `dist_${slugifyMasterId("", payload.stateId, 24)}`;
+              const baseSlug = slugifyMasterId(prefix, kind === "districts" ? name : code, 72);
+              const existingList = kind === "countries" ? countries : kind === "states" ? states : districts;
+              savedId = existingList.some((x) => x.id === baseSlug) ? `${baseSlug}_${Date.now().toString(36)}` : baseSlug;
+              await setDoc(doc(db, col, savedId), { ...payload, createdAt: serverTimestamp() });
             }
-            close();
           } catch (err) {
             errBox.textContent = formatFirebaseError(err, "Failed to save geographic entry.");
             errBox.classList.remove("hidden");
             btn.disabled = false;
             btn.textContent = isEdit ? "Save Changes" : "Create";
+            return;
+          }
+
+          close();
+          try {
+            await writeAuditLog(db, {
+              actorUid: state.user.uid,
+              actorName: state.actorName,
+              targetType: col.toUpperCase(),
+              targetId: savedId,
+              action: isEdit ? "GEO_UPDATED" : "GEO_CREATED",
+              newValue: { name: payload.name, code: payload.code, active: payload.active, archived: payload.archived },
+              reason,
+              category: "BRANCH"
+            });
+            toast(`${name} ${isEdit ? "updated" : "added"}.`);
+          } catch (_) {
+            toast(`${name} saved, but audit log recording had a warning.`);
           }
         });
       }
@@ -315,19 +403,52 @@ export function renderGeographyModule(container, state, db, toast, openModal, ca
   container.querySelectorAll(".btn-tog-geo").forEach((b) => {
     b.addEventListener("click", () => {
       const col = b.dataset.col;
+      const id = b.dataset.id;
       const next = b.dataset.active === "true";
+      const list = col === "geo_countries" ? countries : col === "geo_states" ? states : districts;
+      const item = list.find((x) => x.id === id);
+      if (next && col === "geo_states") {
+        const parentCountry = countries.find((c) => c.id === item?.countryId);
+        if (parentCountry && (parentCountry.active === false || parentCountry.archived === true)) {
+          toast(`Enable or restore parent Country (${parentCountry.name}) before enabling ${item?.name}.`);
+          return;
+        }
+      }
+      if (next && col === "geo_districts") {
+        const parentState = states.find((s) => s.id === item?.stateId);
+        if (parentState && (parentState.active === false || parentState.archived === true)) {
+          toast(`Enable or restore parent State (${parentState.name}) before enabling ${item?.name}.`);
+          return;
+        }
+      }
       openAuditConfirmModal({
         openModal,
         title: `${next ? "Enable" : "Disable"} Geographic Master`,
         summaryHtml: `Updates visibility across Web &amp; Android address selectors.`,
-        defaultReason: `${next ? "Enabled" : "Disabled"} geo entry ${b.dataset.id}`,
+        defaultReason: `${next ? "Enabled" : "Disabled"} geo entry ${id}`,
         confirmLabel: next ? "Enable" : "Disable",
         confirmClass: next ? "btn-success" : "btn-warn",
         toast,
         onConfirm: async (reason) => {
-          await updateDoc(doc(db, col, b.dataset.id), { active: next, updatedAt: serverTimestamp() });
-          await writeAuditLog(db, { actorUid: state.user.uid, actorName: state.actorName, targetType: col.toUpperCase(), targetId: b.dataset.id, action: next ? "GEO_ENABLED" : "GEO_DISABLED", reason, category: "BRANCH" });
-          toast(`Geographic master ${next ? "enabled" : "disabled"}.`);
+          await updateDoc(doc(db, col, id), {
+            active: next,
+            archived: Boolean(item?.archived),
+            updatedAt: serverTimestamp()
+          });
+          try {
+            await writeAuditLog(db, {
+              actorUid: state.user.uid,
+              actorName: state.actorName,
+              targetType: col.toUpperCase(),
+              targetId: id,
+              action: next ? "GEO_ENABLED" : "GEO_DISABLED",
+              reason,
+              category: "BRANCH"
+            });
+            toast(`Geographic master ${next ? "enabled" : "disabled"}.`);
+          } catch (_) {
+            toast(`Geographic master ${next ? "enabled" : "disabled"} (audit warning).`);
+          }
         }
       });
     });
@@ -347,8 +468,12 @@ export function renderGeographyModule(container, state, db, toast, openModal, ca
         toast,
         onConfirm: async (reason) => {
           await updateDoc(doc(db, col, b.dataset.id), { archived: arch, active: arch ? false : true, updatedAt: serverTimestamp() });
-          await writeAuditLog(db, { actorUid: state.user.uid, actorName: state.actorName, targetType: col.toUpperCase(), targetId: b.dataset.id, action: arch ? "GEO_ARCHIVED" : "GEO_RESTORED", reason, category: "BRANCH" });
-          toast(`Geographic entry ${arch ? "archived" : "restored"}.`);
+          try {
+            await writeAuditLog(db, { actorUid: state.user.uid, actorName: state.actorName, targetType: col.toUpperCase(), targetId: b.dataset.id, action: arch ? "GEO_ARCHIVED" : "GEO_RESTORED", reason, category: "BRANCH" });
+            toast(`Geographic entry ${arch ? "archived" : "restored"}.`);
+          } catch (_) {
+            toast(`Geographic entry ${arch ? "archived" : "restored"} (audit warning).`);
+          }
         }
       });
     });

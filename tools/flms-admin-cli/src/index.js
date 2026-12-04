@@ -5,6 +5,7 @@ import { DEFAULT_PROJECT_ID, getProjectId, getDatabaseId } from './firebase.js';
 import { executeProvisioning } from './provision.js';
 import { getProvisioningStatus, recoverProvisioningOperation } from './recovery.js';
 import { runReadOnlyDoctor } from './doctor.js';
+import { startBridgeServer, DEFAULT_BRIDGE_PORT } from './bridge.js';
 
 function createLinePrompter() {
   const rl = readline.createInterface({
@@ -102,6 +103,7 @@ Usage:
   npx flms-admin status <loginId> [--emulator]
   npx flms-admin --status <loginId> [--emulator]
   npx flms-admin recover <loginId> [operationId] [--disable-orphan] [--emulator]
+  npx flms-admin bridge [--port=${DEFAULT_BRIDGE_PORT}] [--emulator]
   npx flms-admin help
 
 Safety Defaults:
@@ -244,6 +246,19 @@ async function main() {
           confirmDisable
         });
         console.log(JSON.stringify(res, null, 2));
+        break;
+      }
+
+      case 'bridge': {
+        prompter.close();
+        const portArg = readFlagValue(args, '--port');
+        const port = portArg ? Number(portArg) : undefined;
+        await startBridgeServer({ port });
+        // Keep process alive until SIGINT / SIGTERM
+        await new Promise((resolve) => {
+          process.once('SIGINT', resolve);
+          process.once('SIGTERM', resolve);
+        });
         break;
       }
 

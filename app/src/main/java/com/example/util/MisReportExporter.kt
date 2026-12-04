@@ -100,32 +100,32 @@ object MisReportExporter {
             val pageHeight = 842
             val margin = 32f
 
-            val purplePaint = Paint().apply { color = Color.parseColor("#561599") }
-            val orangePaint = Paint().apply { color = Color.parseColor("#ED5B00") }
+            val purplePaint = Paint().apply { color = Color.parseColor("#1E1B4B") }
+            val orangePaint = Paint().apply { color = Color.parseColor("#4338CA") }
             val headerTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
                 textSize = 18f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val headerSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#F3E8FF")
+                color = Color.parseColor("#E0E7FF")
                 textSize = 10.5f
             }
             val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#1D1633")
+                color = Color.parseColor("#0F172A")
                 textSize = 12.5f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#6A5F80")
+                color = Color.parseColor("#475569")
                 textSize = 9.5f
             }
             val rowTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#1D1633")
+                color = Color.parseColor("#0F172A")
                 textSize = 9.2f
             }
             val dividerPaint = Paint().apply {
-                color = Color.parseColor("#E6DFF2")
+                color = Color.parseColor("#E2E8F0")
                 strokeWidth = 1f
             }
 

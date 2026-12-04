@@ -48,7 +48,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.auth.AuthHelper
+import com.example.data.firebase.FlmsErrorMapper
 import com.example.data.preferences.UserPreferencesRepository
+import com.example.ui.components.FlmsBannerCard
 import com.example.ui.components.FlmsCard
 import com.example.ui.components.FlmsLabeledTextField
 import com.example.ui.components.FlmsPrimaryButton
@@ -215,18 +217,10 @@ fun ForcePasswordChangeScreen(
 
             if (errorMessage != null) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = semantic.dangerBg,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = semantic.dangerFg,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
+                FlmsBannerCard(
+                    message = errorMessage.orEmpty(),
+                    isError = true
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -258,7 +252,7 @@ fun ForcePasswordChangeScreen(
                             res.onSuccess {
                                 onCompleted()
                             }.onFailure { err ->
-                                errorMessage = err.localizedMessage ?: "Failed to update password."
+                                errorMessage = FlmsErrorMapper.toUserMessage(err, "Failed to update password.")
                             }
                         }
                     },

@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.auth.AuthHelper
 import com.example.auth.BiometricReadiness
+import com.example.data.firebase.FlmsErrorMapper
 import com.example.data.model.BranchConfig
 import com.example.data.model.EmployeeProfile
 import com.example.data.model.FieldTask
@@ -88,6 +89,7 @@ import com.example.ui.components.FlmsHeaderContainer
 import com.example.ui.components.FlmsLabeledTextField
 import com.example.ui.components.FlmsOutlinedButton
 import com.example.ui.components.FlmsProfileAvatar
+import com.example.ui.theme.FlmsNumericStyle
 import com.example.ui.theme.LocalFlmsColors
 import com.example.util.MediaFileHelper
 import kotlinx.coroutines.launch
@@ -164,7 +166,7 @@ fun ProfileScreen(
                     onUpdateProfilePhoto(base64, localPath)
                 }
                 .onFailure { err ->
-                    photoErrorMessage = err.localizedMessage ?: "Could not process selected photo"
+                    photoErrorMessage = FlmsErrorMapper.toUserMessage(err, "Could not process selected photo")
                 }
         }
     }
@@ -181,7 +183,7 @@ fun ProfileScreen(
                     onUpdateProfilePhoto(base64, localPath)
                 }
                 .onFailure { err ->
-                    photoErrorMessage = err.localizedMessage ?: "Could not save captured photo"
+                    photoErrorMessage = FlmsErrorMapper.toUserMessage(err, "Could not save captured photo")
                 }
         }
         pendingCameraFile = null
@@ -425,7 +427,7 @@ fun ProfileScreen(
                     ProfileDetailRow("Department", profile?.department.orEmpty())
                 }
                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
-                ProfileDetailRow("Branch", profile?.branchName?.ifBlank { "Mumbai West" } ?: "Mumbai West")
+                ProfileDetailRow("Branch", profile?.branchName?.ifBlank { "Unassigned" } ?: "Unassigned")
                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
                 ProfileDetailRow("Reports to", profile?.reportsTo?.ifBlank { "Branch Manager" } ?: "Branch Manager")
                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
@@ -648,17 +650,19 @@ fun ProfileScreen(
     }
 
     if (showEditProfileDialog) {
+        val isAdminRole = profile?.role?.equals("ADMIN", ignoreCase = true) == true
         EditProfileDialog(
             initialName = resolvedName,
             initialMobile = profile?.mobile.orEmpty(),
             initialDesignation = profile?.designation?.ifBlank { "Relationship Manager" } ?: "Relationship Manager",
-            initialBranchId = profile?.branchId?.ifBlank { "br_mumbai_west" } ?: "br_mumbai_west",
-            initialBranchName = profile?.branchName?.ifBlank { "Mumbai West" } ?: "Mumbai West",
+            initialBranchId = profile?.branchId.orEmpty(),
+            initialBranchName = profile?.branchName?.ifBlank { "Unassigned" } ?: "Unassigned",
             initialReportsTo = profile?.reportsTo?.ifBlank { "Branch Manager" } ?: "Branch Manager",
             initialMonthlyTarget = (profile?.monthlyTarget ?: 20L).toString(),
             photoLocalPath = profile?.photoLocalPath.orEmpty(),
             photoBase64 = profile?.photoBase64.orEmpty(),
             branches = branches,
+            canEditHrFields = isAdminRole,
             onChangePhoto = {
                 showPhotoSourceDialog = true
             },
@@ -792,7 +796,7 @@ fun ProfileScreen(
                                 newPw = ""
                                 confirmPw = ""
                             }.onFailure { err ->
-                                errorMsg = err.localizedMessage ?: "Password update failed"
+                                errorMsg = FlmsErrorMapper.toUserMessage(err, "Password update failed")
                             }
                         }
                     },
@@ -872,7 +876,7 @@ fun ProfileScreen(
                                 onUpdatePreferences(true, notificationsEnabled, darkThemeEnabled)
                                 showEnrollBiometricDialog = false
                             }.onFailure { err ->
-                                enrollErr = err.localizedMessage ?: "Biometric enrollment failed"
+                                enrollErr = FlmsErrorMapper.toUserMessage(err, "Biometric enrollment failed")
                             }
                         }
                     },
@@ -944,6 +948,7 @@ private fun EditProfileDialog(
     photoLocalPath: String,
     photoBase64: String,
     branches: List<BranchConfig>,
+    canEditHrFields: Boolean = false,
     onChangePhoto: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (
@@ -967,7 +972,7 @@ private fun EditProfileDialog(
 
     val branchOptions = remember(branches, selectedBranchName) {
         val list = branches.map { it.name }.distinct()
-        if (list.isNotEmpty()) list else listOf(selectedBranchName.ifBlank { "Mumbai West" })
+        if (list.isNotEmpty()) list else listOf(selectedBranchName.ifBlank { "Unassigned" })
     }
 
     AlertDialog(
@@ -1021,58 +1026,71 @@ private fun EditProfileDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     testTag = "edit_profile_mobile_input"
                 )
-                FlmsLabeledTextField(
-                    label = "Designation",
-                    value = designation,
-                    onValueChange = {
-                        designation = it
-                        errorText = null
-                    },
-                    placeholder = "Relationship Manager",
-                    testTag = "edit_profile_designation_input"
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Branch (managed by Admin)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (canEditHrFields) {
+                    FlmsLabeledTextField(
+                        label = "Designation",
+                        value = designation,
+                        onValueChange = {
+                            designation = it
+                            errorText = null
+                        },
+                        placeholder = "Relationship Manager",
+                        testTag = "edit_profile_designation_input"
                     )
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("edit_profile_branch_readonly"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                    ) {
-                        Text(
-                            text = selectedBranchName.ifBlank { "Unassigned" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                        )
-                    }
+                    FlmsDropdownField(
+                        label = "Branch",
+                        selectedValue = selectedBranchName,
+                        placeholder = "Select branch",
+                        options = branchOptions,
+                        onOptionSelected = { pickedName ->
+                            selectedBranchName = pickedName
+                            selectedBranchId = branches.firstOrNull { it.name == pickedName }?.id ?: selectedBranchId
+                        },
+                        testTag = "edit_profile_branch_input"
+                    )
+                    FlmsLabeledTextField(
+                        label = "Reports to",
+                        value = reportsTo,
+                        onValueChange = {
+                            reportsTo = it
+                            errorText = null
+                        },
+                        placeholder = "Branch Manager",
+                        testTag = "edit_profile_reports_to_input"
+                    )
+                    FlmsLabeledTextField(
+                        label = "Monthly lead target",
+                        value = targetInput,
+                        onValueChange = {
+                            targetInput = it.filter { ch -> ch.isDigit() }.take(4)
+                            errorText = null
+                        },
+                        placeholder = "20",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        testTag = "edit_profile_target_input"
+                    )
+                } else {
+                    ReadOnlyHrFieldRow(
+                        label = "Designation (Admin-managed)",
+                        value = designation.ifBlank { "Relationship Manager" },
+                        testTag = "edit_profile_designation_readonly"
+                    )
+                    ReadOnlyHrFieldRow(
+                        label = "Branch (Admin-managed)",
+                        value = selectedBranchName.ifBlank { "Unassigned" },
+                        testTag = "edit_profile_branch_readonly"
+                    )
+                    ReadOnlyHrFieldRow(
+                        label = "Reports to (Admin-managed)",
+                        value = reportsTo.ifBlank { "Branch Manager" },
+                        testTag = "edit_profile_reports_to_readonly"
+                    )
+                    ReadOnlyHrFieldRow(
+                        label = "Monthly lead target (Admin-managed)",
+                        value = "$targetInput leads",
+                        testTag = "edit_profile_target_readonly"
+                    )
                 }
-                FlmsLabeledTextField(
-                    label = "Reports to",
-                    value = reportsTo,
-                    onValueChange = {
-                        reportsTo = it
-                        errorText = null
-                    },
-                    placeholder = "Branch Manager",
-                    testTag = "edit_profile_reports_to_input"
-                )
-                FlmsLabeledTextField(
-                    label = "Monthly lead target",
-                    value = targetInput,
-                    onValueChange = {
-                        targetInput = it.filter { ch -> ch.isDigit() }.take(4)
-                        errorText = null
-                    },
-                    placeholder = "20",
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    testTag = "edit_profile_target_input"
-                )
 
                 if (errorText != null) {
                     Text(
@@ -1091,7 +1109,7 @@ private fun EditProfileDialog(
                     when {
                         trimmedName.length < 2 -> errorText = "Enter your full name (min 2 characters)"
                         mobile.isNotBlank() && mobile.length != 10 -> errorText = "Enter a valid 10-digit mobile number"
-                        parsedTarget !in 1L..1000L -> errorText = "Monthly target must be between 1 and 1000"
+                        canEditHrFields && parsedTarget !in 1L..1000L -> errorText = "Monthly target must be between 1 and 1000"
                         else -> onSave(
                             trimmedName,
                             mobile,
@@ -1099,7 +1117,7 @@ private fun EditProfileDialog(
                             selectedBranchId,
                             selectedBranchName,
                             reportsTo.trim().ifBlank { "Branch Manager" },
-                            parsedTarget
+                            if (parsedTarget in 1L..1000L) parsedTarget else 20L
                         )
                     }
                 },
@@ -1114,6 +1132,35 @@ private fun EditProfileDialog(
             }
         }
     )
+}
+
+@Composable
+private fun ReadOnlyHrFieldRow(
+    label: String,
+    value: String,
+    testTag: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -1136,9 +1183,8 @@ private fun ProfileStatBox(
         ) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Bold
+                style = MaterialTheme.typography.headlineSmall.merge(FlmsNumericStyle),
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = label,

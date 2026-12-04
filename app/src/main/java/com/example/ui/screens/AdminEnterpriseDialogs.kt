@@ -55,12 +55,14 @@ import com.example.data.model.FieldTask
 import com.example.data.model.GeoCountry
 import com.example.data.model.GeoState
 import com.example.data.model.Lead
+import com.example.data.model.MasterDataValidator
 import com.example.data.model.TaskPriority
 import com.example.data.model.TaskProgressStatus
 import com.example.data.model.TaskType
 import com.example.data.model.UiFieldCatalog
 import com.example.data.model.UiFieldConfigDoc
 import com.example.data.model.UiFieldRule
+import com.example.ui.components.FlmsBannerCard
 import com.example.ui.components.FlmsDropdownField
 import com.example.ui.components.FlmsLabeledTextField
 import com.example.ui.theme.LocalFlmsColors
@@ -95,9 +97,12 @@ fun ProvisionEmployeeDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text("Provision Employee Account", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "Authorized Local Admin CLI execution required",
+                    text = "Employee Account Provisioning",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    text = "Authorized Admin Workstation Required",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -111,7 +116,7 @@ fun ProvisionEmployeeDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "To eliminate client-side credential exposure and ensure zero-trust audit compliance, employee accounts are provisioned via the secure Local Admin CLI utility.",
+                    text = "Employee accounts are provisioned securely through the Web Admin Control Panel paired with an authorized Admin Desktop Bridge.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Surface(
@@ -124,18 +129,18 @@ fun ProvisionEmployeeDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Admin Workstation Instructions:",
+                            text = "How to Provision a Staff Account:",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "1. Authenticate with Google Cloud ADC:\n   gcloud auth application-default login\n\n2. Run the secure provisioning wizard (in tools/flms-admin-cli/):\n   npm start -- provision --execute",
+                            text = "1. Sign in as an Admin on your authorized desktop workstation.\n2. Start the Admin Desktop Bridge service on your workstation.\n3. Open the Web Admin Control Panel -> Employee Provisioning to create the Login ID and issue a one-time temporary password.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
                 Text(
-                    text = "The CLI validates your Google operator identity against the FLMS Admin registry, reserves the Login ID in the named database, creates the Firebase Auth user, and outputs a single-use 14-char temporary password.",
+                    text = "Your operator identity is verified against the FLMS Admin registry, Login IDs are reserved atomically, and temporary credentials must be changed on first sign-in.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -448,11 +453,28 @@ fun AddGeoItemDialog(
     onAddState: (String, String, String) -> Unit,
     onAddDistrict: (String, String, String) -> Unit
 ) {
+    val activeCountries = remember(countries) { countries.filter { it.active && !it.archived } }
+    val activeStates = remember(states) { states.filter { it.active && !it.archived } }
+
     var kind by remember { mutableStateOf("STATE") }
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
-    var selectedCountry by remember(countries) { mutableStateOf(countries.firstOrNull()) }
-    var selectedState by remember(states) { mutableStateOf(states.firstOrNull()) }
+    var selectedCountry by remember(activeCountries) { mutableStateOf(activeCountries.firstOrNull()) }
+    var selectedState by remember(activeStates) { mutableStateOf(activeStates.firstOrNull()) }
+    var attemptedSubmit by remember { mutableStateOf(false) }
+
+    val validationError = when (kind) {
+        "COUNTRY" -> MasterDataValidator.validateGeoCountry(name, code)
+        "STATE" -> MasterDataValidator.validateGeoState(
+            countryId = selectedCountry?.id ?: "country_in",
+            name = name,
+            code = code
+        )
+        else -> MasterDataValidator.validateGeoDistrict(
+            stateId = selectedState?.id.orEmpty(),
+            name = name
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -464,52 +486,67 @@ fun AddGeoItemDialog(
                     selectedValue = kind,
                     placeholder = "STATE",
                     options = listOf("COUNTRY", "STATE", "DISTRICT"),
-                    onOptionSelected = { kind = it }
+                    onOptionSelected = {
+                        kind = it
+                        attemptedSubmit = false
+                    }
                 )
                 when (kind) {
                     "COUNTRY" -> {
                         FlmsLabeledTextField(label = "Country Name *", value = name, onValueChange = { name = it }, placeholder = "India")
-                        FlmsLabeledTextField(label = "Country Code *", value = code, onValueChange = { code = it.uppercase().take(8) }, placeholder = "IN")
+                        FlmsLabeledTextField(
+                            label = "Country Code * (2–16 chars)",
+                            value = code,
+                            onValueChange = { code = it.uppercase().filter { c -> c.isLetterOrDigit() || c == '_' || c == '-' }.take(16) },
+                            placeholder = "IN"
+                        )
                     }
                     "STATE" -> {
-                        if (countries.isNotEmpty()) {
+                        if (activeCountries.isNotEmpty()) {
                             FlmsDropdownField(
-                                label = "Country",
+                                label = "Country *",
                                 selectedValue = selectedCountry?.name.orEmpty(),
                                 placeholder = "India",
-                                options = countries.map { it.name },
-                                onOptionSelected = { cn -> selectedCountry = countries.firstOrNull { it.name == cn } }
+                                options = activeCountries.map { it.name },
+                                onOptionSelected = { cn -> selectedCountry = activeCountries.firstOrNull { it.name == cn } }
                             )
                         }
                         FlmsLabeledTextField(label = "State Name *", value = name, onValueChange = { name = it }, placeholder = "Rajasthan")
-                        FlmsLabeledTextField(label = "State Code *", value = code, onValueChange = { code = it.uppercase().take(10) }, placeholder = "RJ")
+                        FlmsLabeledTextField(
+                            label = "State Code *",
+                            value = code,
+                            onValueChange = { code = it.uppercase().filter { c -> c.isLetterOrDigit() || c == '_' || c == '-' }.take(20) },
+                            placeholder = "RJ"
+                        )
                     }
                     else -> {
                         FlmsDropdownField(
-                            label = "State *",
+                            label = "Active State *",
                             selectedValue = selectedState?.name.orEmpty(),
-                            placeholder = if (states.isEmpty()) "Create a State first" else "Select state",
-                            options = states.map { it.name },
-                            onOptionSelected = { sn -> selectedState = states.firstOrNull { it.name == sn } }
+                            placeholder = if (activeStates.isEmpty()) "Create an active State first" else "Select state",
+                            options = activeStates.map { it.name },
+                            enabled = activeStates.isNotEmpty(),
+                            onOptionSelected = { sn -> selectedState = activeStates.firstOrNull { it.name == sn } }
                         )
                         FlmsLabeledTextField(label = "District Name *", value = name, onValueChange = { name = it }, placeholder = "Jaipur")
                     }
                 }
+                if ((attemptedSubmit || name.isNotBlank() || code.isNotBlank() || (kind == "DISTRICT" && activeStates.isEmpty())) && validationError != null) {
+                    FlmsBannerCard(message = validationError, isError = true)
+                }
             }
         },
         confirmButton = {
-            val valid = when (kind) {
-                "COUNTRY" -> name.isNotBlank() && code.isNotBlank()
-                "STATE" -> name.isNotBlank() && code.isNotBlank()
-                else -> selectedState != null && name.isNotBlank()
-            }
             TextButton(
-                enabled = valid,
+                enabled = validationError == null,
                 onClick = {
-                    when (kind) {
-                        "COUNTRY" -> onAddCountry(name.trim(), code.trim())
-                        "STATE" -> onAddState(selectedCountry?.id ?: "country_in", name.trim(), code.trim())
-                        else -> selectedState?.let { onAddDistrict(it.id, it.name, name.trim()) }
+                    attemptedSubmit = true
+                    if (validationError == null) {
+                        when (kind) {
+                            "COUNTRY" -> onAddCountry(name.trim(), code.trim())
+                            "STATE" -> onAddState(selectedCountry?.id ?: "country_in", name.trim(), code.trim())
+                            else -> selectedState?.let { onAddDistrict(it.id, it.name, name.trim()) }
+                        }
                     }
                 }
             ) { Text("Save") }

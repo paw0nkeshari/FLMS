@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import com.example.data.firebase.FlmsErrorMapper
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.rememberAsyncImagePainter
 import com.example.data.model.DocType
+import com.example.data.model.DynamicFieldDefinition
+import com.example.data.model.FlmsFormatters
 import com.example.data.model.LoanCatalogItem
 import com.example.data.model.UiFieldRule
 import com.example.data.repository.PendingDocumentDraft
@@ -87,19 +90,27 @@ fun AddLeadStep3Content(
     state: AddLeadFormState,
     loanCatalog: List<LoanCatalogItem>,
     resolvedUiFields: Map<String, UiFieldRule> = emptyMap(),
+    dynamicFields: List<DynamicFieldDefinition> = emptyList(),
+    userRole: String = "",
+    userBranchId: String = "",
     viewModel: AddLeadViewModel
 ) {
     val semantic = LocalFlmsColors.current
     val loanAmountRule = resolvedUiFields["lead.loanAmount"] ?: UiFieldRule(visible = true, required = true, editable = true)
-    val activeCatalog = remember(loanCatalog) { loanCatalog.filter { it.active && !it.archived } }
+    val activeCatalog = remember(loanCatalog, userRole, userBranchId) {
+        loanCatalog
+            .filter { it.active && !it.archived && it.isApplicableTo(userRole, userBranchId) }
+            .sortedBy { it.displayOrder }
+    }
 
     val productTypes = remember(activeCatalog) {
-        activeCatalog.map { it.productType }.distinct().sorted()
+        activeCatalog.map { it.productType }.filter { it.isNotBlank() }.distinct().sorted()
     }
     val productCategories = remember(activeCatalog, state.productType) {
         activeCatalog
             .filter { state.productType.isBlank() || it.productType == state.productType }
             .map { it.productCategory }
+            .filter { it.isNotBlank() }
             .distinct()
             .sorted()
     }
@@ -110,12 +121,28 @@ fun AddLeadStep3Content(
                     (state.productCategory.isBlank() || it.productCategory == state.productCategory)
             }
             .map { it.product to it.productCode }
+            .filter { it.first.isNotBlank() }
             .distinctBy { it.first }
+    }
+    val schemes = remember(activeCatalog, state.product) {
+        activeCatalog
+            .filter { state.product.isBlank() || it.product == state.product }
+            .map { it.scheme }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+    }
+    val matchedCatalogItem = remember(activeCatalog, state.product, state.scheme) {
+        activeCatalog.firstOrNull {
+            it.product == state.product &&
+                (state.scheme.isBlank() || it.scheme == state.scheme)
+        }
     }
     val purposes = remember(activeCatalog, state.product) {
         activeCatalog
             .filter { state.product.isBlank() || it.product == state.product }
             .map { it.purpose }
+            .filter { it.isNotBlank() }
             .distinct()
             .sorted()
     }
@@ -126,6 +153,7 @@ fun AddLeadStep3Content(
                     (state.purpose.isBlank() || it.purpose == state.purpose)
             }
             .map { it.subPurpose }
+            .filter { it.isNotBlank() }
             .distinct()
             .sorted()
     }
@@ -178,6 +206,18 @@ fun AddLeadStep3Content(
             testTag = "add_lead_product"
         )
 
+        if (schemes.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(14.dp))
+            FlmsDropdownField(
+                label = "Scheme",
+                selectedValue = state.scheme,
+                placeholder = "Select scheme",
+                options = schemes,
+                onOptionSelected = viewModel::updateScheme,
+                testTag = "add_lead_scheme"
+            )
+        }
+
         Spacer(modifier = Modifier.height(14.dp))
 
         Row(
@@ -219,14 +259,32 @@ fun AddLeadStep3Content(
                     imeAction = ImeAction.Done
                 )
             )
+            if (matchedCatalogItem != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Range: ₹${FlmsFormatters.formatIndianNumber(matchedCatalogItem.safeMinAmount)} – ₹${FlmsFormatters.formatIndianNumber(matchedCatalogItem.safeMaxAmount)} · ${matchedCatalogItem.minInterestRate}%–${matchedCatalogItem.maxInterestRate}% p.a. · ${matchedCatalogItem.minTenureMonths}–${matchedCatalogItem.maxTenureMonths}m",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
+
+    DynamicFieldsSection(
+        section = "STEP_3",
+        state = state,
+        dynamicFields = dynamicFields,
+        userRole = userRole,
+        onValueChange = viewModel::updateCustomField
+    )
 }
 
 @Composable
 fun AddLeadStep4Content(
     state: AddLeadFormState,
     resolvedUiFields: Map<String, UiFieldRule> = emptyMap(),
+    dynamicFields: List<DynamicFieldDefinition> = emptyList(),
+    userRole: String = "",
     viewModel: AddLeadViewModel
 ) {
     val context = LocalContext.current
@@ -246,7 +304,7 @@ fun AddLeadStep4Content(
         if (success && file != null && docType != null) {
             MediaFileHelper.finalizeCameraPhoto(file, docType)
                 .onSuccess { viewModel.attachDocument(it) }
-                .onFailure { viewModel.setError(it.localizedMessage ?: "Failed to save live photo") }
+                .onFailure { viewModel.setError(FlmsErrorMapper.toUserMessage(it, "Failed to save live photo")) }
         }
     }
 
@@ -286,7 +344,7 @@ fun AddLeadStep4Content(
         if (uri == null) return
         MediaFileHelper.copyPickedKycDocument(context, uri, docType)
             .onSuccess { viewModel.attachDocument(it) }
-            .onFailure { viewModel.setError(it.localizedMessage ?: "File exceeds 5 MB limit or is unreadable") }
+            .onFailure { viewModel.setError(FlmsErrorMapper.toUserMessage(it, "File exceeds 5 MB limit or is unreadable")) }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -436,6 +494,14 @@ fun AddLeadStep4Content(
                 )
             }
         }
+
+        DynamicFieldsSection(
+            section = "STEP_4",
+            state = state,
+            dynamicFields = dynamicFields,
+            userRole = userRole,
+            onValueChange = viewModel::updateCustomField
+        )
     }
 
     showUploadChoiceDialogFor?.let { docType ->

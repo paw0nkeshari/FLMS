@@ -305,6 +305,76 @@ class FlmsFieldOpsRepository(
         }
     }
 
+    suspend fun updateLeadEditableFields(
+        lead: Lead,
+        actorName: String,
+        customerName: String?,
+        mobile: String?,
+        panNumber: String?,
+        loanAmount: Long?,
+        area: String?,
+        pinCode: String?,
+        addressLine: String?,
+        scheme: String?,
+        customFields: Map<String, String>?
+    ): Result<Unit> {
+        val path = "leads/${lead.id}"
+        return try {
+            val uid = requireUserId()
+            require(lead.id.isNotBlank()) { "Lead ID is blank" }
+            val updates = mutableMapOf<String, Any?>(
+                "updatedAt" to FieldValue.serverTimestamp(),
+                "lastRemark" to "Updated application fields by ${actorName.ifBlank { "Officer" }}".take(400)
+            )
+            customerName?.trim()?.takeIf { it.length >= 2 }?.let { updates["customerName"] = it.take(120) }
+            mobile?.filter { it.isDigit() }?.takeIf { it.length == 10 }?.let { updates["mobile"] = it }
+            panNumber?.trim()?.uppercase()?.takeIf { it.isNotBlank() }?.let {
+                require(Regex("^[A-Z]{5}[0-9]{4}[A-Z]$").matches(it)) { "Invalid PAN format." }
+                updates["panNumber"] = it
+            }
+            loanAmount?.takeIf { it in 10_000L..500_000_000L }?.let { updates["loanAmount"] = it }
+            area?.trim()?.takeIf { it.isNotBlank() }?.let { updates["area"] = it.take(100) }
+            pinCode?.filter { it.isDigit() }?.takeIf { it.length == 6 }?.let { updates["pinCode"] = it }
+            addressLine?.trim()?.takeIf { it.length >= 3 }?.let { updates["addressLine"] = it.take(240) }
+            scheme?.trim()?.let { updates["scheme"] = it.take(120) }
+            if (customFields != null) {
+                val merged = lead.customFields.toMutableMap()
+                customFields.forEach { (k, v) -> if (k.isNotBlank()) merged[k] = v }
+                updates["customFields"] = merged
+            }
+            db.collection("leads").document(lead.id).update(updates).await()
+
+            db.collection("leads").document(lead.id).collection("history").document().set(
+                mapOf(
+                    "ownerId" to lead.ownerId.ifBlank { uid },
+                    "type" to "LEAD_EDITED",
+                    "status" to lead.standardizedStatus.code,
+                    "remark" to "Application fields edited by ${actorName.ifBlank { "Officer" }}".take(400),
+                    "actorName" to actorName.ifBlank { "Officer" }.take(100),
+                    "actorId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "Edited lead ${lead.leadNumber} application fields",
+                actorName = actorName.ifBlank { "Officer" },
+                portal = "ANDROID",
+                category = "LEAD",
+                action = "LEAD_FIELDS_EDITED",
+                targetType = "LEAD",
+                targetId = lead.id
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun logPanUnmaskedAudit(
         lead: Lead,
         actorName: String,

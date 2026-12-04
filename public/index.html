@@ -6,7 +6,7 @@
   <title>FLMS — Field &amp; Corporate Web App</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../shared/flms-theme.css" />
   <script>
     (function (l) {
@@ -29,48 +29,69 @@
 </head>
 <body>
 
-  <!-- ENTERPRISE STAFF LOGIN SHELL (Admin-Provisioned Login ID + Password Only) -->
+  <!-- ENTERPRISE STAFF LOGIN SHELL -->
   <section id="loginShell" class="login-shell">
-    <div class="login-card">
-      <div class="login-brand">
-        <div class="brand-mark">FLMS</div>
+    <div class="login-split">
+      <div class="login-hero">
         <div>
-          <h1 style="font-size:20px;font-weight:800;color:var(--brand-purple-dark);">FLMS Staff &amp; Corporate</h1>
-          <p style="font-size:12.5px;color:var(--text-muted);">Field Lead Pipeline · Camera KYC · Tasks</p>
+          <div class="login-hero-badge">FLMS FIELD WORKSPACE</div>
+          <h2 class="login-hero-title">Field Lead &amp; KYC Operations Portal</h2>
+          <p class="login-hero-copy">
+            Capture verified customer leads, manage branch pipeline stages, and complete KYC &amp; field tasks in real time.
+          </p>
+          <ul class="login-feature-list">
+            <li><span class="login-feature-dot">&#10003;</span><span>Standardized 4-stage pipeline from Open to Approved</span></li>
+            <li><span class="login-feature-dot">&#10003;</span><span>Guided camera KYC capture with instant compliance checks</span></li>
+            <li><span class="login-feature-dot">&#10003;</span><span>Built-in EMI, FOIR &amp; Loan Eligibility calculators</span></li>
+            <li><span class="login-feature-dot">&#10003;</span><span>Automatic 5-minute session protection across tabs</span></li>
+          </ul>
+        </div>
+        <div class="login-hero-footer">
+          Authorized FLMS staff access · Unified Corporate Portal
         </div>
       </div>
 
-      <form id="staffPasswordLoginForm" style="display:flex;flex-direction:column;gap:12px;">
-        <div>
-          <label class="field-label" for="staffLoginIdentifier">FLMS Login ID *</label>
-          <input id="staffLoginIdentifier" class="input" type="text" autocomplete="username" placeholder="e.g., rahul.rm" required />
-        </div>
-        <div>
-          <label class="field-label" for="staffLoginPassword">Password *</label>
-          <div class="password-wrap">
-            <input id="staffLoginPassword" class="input" type="password" autocomplete="current-password" placeholder="Enter your password" required />
-            <button id="btnToggleStaffPw" type="button" class="password-toggle-btn">Show</button>
+      <div class="login-card">
+        <div class="login-brand">
+          <div class="brand-mark">FLMS</div>
+          <div>
+            <h1 style="font-size:20px;font-weight:800;color:var(--brand-purple-dark);">Staff Sign In</h1>
+            <p style="font-size:12.5px;color:var(--text-muted);">Field Lead Pipeline · Camera KYC · Tasks</p>
           </div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <button id="btnForgotStaffPw" type="button" style="background:none;border:none;color:var(--brand-purple);font:inherit;font-size:12px;font-weight:700;cursor:pointer;">Forgot Password?</button>
-          <span style="font-size:11px;color:var(--text-muted);">5-min auto sign-out</span>
+
+        <form id="staffPasswordLoginForm" style="display:flex;flex-direction:column;gap:14px;">
+          <div>
+            <label class="field-label" for="staffLoginIdentifier">Login ID *</label>
+            <input id="staffLoginIdentifier" class="input" type="text" autocomplete="username" placeholder="e.g., rahul.rm" required />
+          </div>
+          <div>
+            <label class="field-label" for="staffLoginPassword">Password *</label>
+            <div class="password-wrap">
+              <input id="staffLoginPassword" class="input" type="password" autocomplete="current-password" placeholder="Enter your password" required />
+              <button id="btnToggleStaffPw" type="button" class="password-toggle-btn">Show</button>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <button id="btnForgotStaffPw" type="button" style="background:none;border:none;color:var(--brand-purple);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;min-height:36px;">Forgot Password?</button>
+            <span style="font-size:11.5px;color:var(--text-muted);">5-min auto sign-out</span>
+          </div>
+          <button id="btnStaffPasswordSignIn" type="submit" class="btn btn-primary login-submit-btn">
+            Sign In to Workspace
+          </button>
+        </form>
+
+        <div class="info-banner" style="margin-top:16px;font-size:12px;">
+          Use the Login ID and credentials issued by your Administrator. First-time temporary passwords must be changed on sign-in.
         </div>
-        <button id="btnStaffPasswordSignIn" type="submit" class="btn btn-primary" style="width:100%;height:44px;font-size:14px;">
-          Sign In
-        </button>
-      </form>
 
-      <div class="info-banner" style="margin-top:14px;font-size:12px;">
-        Sign in with the FLMS Login ID and temporary password provisioned by your Administrator. First-time temporary passwords expire in 24 hours and must be changed immediately.
+        <div class="login-card-footer">
+          <span>Enterprise Field Portal</span>
+          <a href="../admin/" style="color:var(--brand-purple);font-weight:700;text-decoration:none;">Admin Control Panel &rarr;</a>
+        </div>
+        <div id="authInfo" class="info-banner hidden"></div>
+        <div id="authError" class="error-banner hidden"></div>
       </div>
-
-      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-muted);">
-        <span>Shared DB: <code>ai-studio-android-flms...</code></span>
-        <a href="../admin/" style="color:var(--brand-purple);font-weight:700;text-decoration:none;">Admin Panel &rarr;</a>
-      </div>
-      <div id="authInfo" class="info-banner hidden"></div>
-      <div id="authError" class="error-banner hidden"></div>
     </div>
   </section>
 
@@ -135,6 +156,7 @@
         </div>
         <div class="topbar-right">
           <input id="globalStaffSearch" class="topbar-search" placeholder="Search leads, customer, PAN, mobile..." />
+          <button id="btnThemeToggle" type="button" class="btn btn-outline btn-sm" title="Toggle Light/Dark Theme">Theme</button>
           <span id="connPill" class="status-pill">Live Sync</span>
           <span id="sessionCountdownPill" class="status-pill" title="5-minute inactivity auto sign-out timer">Idle: 5:00</span>
           <button id="btnStaffAlerts" type="button" class="btn btn-outline btn-sm">Alerts (<span id="staffAlertsCount">0</span>)</button>

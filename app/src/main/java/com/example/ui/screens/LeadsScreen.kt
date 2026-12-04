@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,7 @@ import com.example.data.local.PendingFormEntity
 import com.example.data.model.FlmsFormatters
 import com.example.data.model.Lead
 import com.example.data.model.LeadStatus
+import com.example.data.model.LoanCatalogItem
 import com.example.data.model.UiState
 import com.example.ui.components.FlmsAvatarCircle
 import com.example.ui.components.FlmsCard
@@ -64,6 +66,7 @@ import com.example.ui.components.FlmsEmptyState
 import com.example.ui.components.FlmsHeaderContainer
 import com.example.ui.components.LeadStatusBadge
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.FlmsNumericStyle
 import com.example.ui.theme.LocalFlmsColors
 import com.example.util.MisReportExporter
 
@@ -82,6 +85,8 @@ fun LeadsScreen(
     pendingForms: List<PendingFormEntity>,
     officerName: String = "Field Officer",
     offlineOutboxCount: Int = 0,
+    loanCatalog: List<LoanCatalogItem> = emptyList(),
+    initialStageFilter: String = "",
     onLeadClick: (String) -> Unit,
     onResumePendingForm: (PendingFormEntity) -> Unit,
     onDeletePendingForm: (String) -> Unit,
@@ -95,13 +100,24 @@ fun LeadsScreen(
     var showFiltersDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
 
+    LaunchedEffect(initialStageFilter) {
+        when (initialStageFilter.uppercase()) {
+            "OPEN" -> selectedTab = LeadFilterTab.OPEN
+            "PENDING" -> selectedTab = LeadFilterTab.PENDING
+            "APPROVED" -> selectedTab = LeadFilterTab.APPROVED
+            "REJECTED" -> selectedTab = LeadFilterTab.REJECTED
+        }
+    }
+
     val allLeads = (leadsState as? UiState.Success)?.data.orEmpty()
     val filteredPendingForms = remember(pendingForms, searchQuery) {
         val q = searchQuery.trim()
         if (q.isEmpty()) pendingForms
         else pendingForms.filter {
             it.customerName.contains(q, ignoreCase = true) ||
-                it.mobile.contains(q, ignoreCase = true)
+                it.mobile.contains(q, ignoreCase = true) ||
+                it.area.contains(q, ignoreCase = true) ||
+                it.scheme.contains(q, ignoreCase = true)
         }
     }
     val filteredLeads = remember(allLeads, searchQuery, selectedTab, selectedProductFilter) {
@@ -121,7 +137,9 @@ fun LeadsScreen(
             val queryMatches = q.isEmpty() ||
                 lead.customerName.contains(q, ignoreCase = true) ||
                 lead.mobile.contains(q, ignoreCase = true) ||
-                lead.leadNumber.contains(q, ignoreCase = true)
+                lead.leadNumber.contains(q, ignoreCase = true) ||
+                lead.area.contains(q, ignoreCase = true) ||
+                lead.scheme.contains(q, ignoreCase = true)
             tabMatches && productMatches && queryMatches
         }
     }
@@ -251,7 +269,7 @@ fun LeadsScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Search name, mobile or lead ID",
+                                text = "Search name, mobile, lead ID, area or scheme",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                 maxLines = 1,
@@ -421,7 +439,15 @@ fun LeadsScreen(
     }
 
     if (showFiltersDialog) {
-        val productOptions = listOf("All", "Business Loan", "Home Loan", "Loan Against Property")
+        val catalogProducts = remember(loanCatalog, allLeads) {
+            loanCatalog.filter { it.active && !it.archived }
+                .map { it.product }
+                .filter { it.isNotBlank() }
+                .ifEmpty { allLeads.map { it.product }.filter { it.isNotBlank() } }
+                .distinct()
+                .sorted()
+        }
+        val productOptions = listOf("All") + catalogProducts
         AlertDialog(
             onDismissRequest = { showFiltersDialog = false },
             title = { Text("Filter by Loan Product") },
@@ -508,10 +534,19 @@ private fun LeadListCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${lead.leadNumber} · ${lead.productCode.ifBlank { "BL" }}",
+                    text = buildString {
+                        append(lead.leadNumber)
+                        append(" · ")
+                        append(lead.productCode.ifBlank { "BL" })
+                        if (lead.scheme.isNotBlank()) {
+                            append(" · ")
+                            append(lead.scheme)
+                        }
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
@@ -530,7 +565,7 @@ private fun LeadListCard(
         ) {
             Text(
                 text = "${FlmsFormatters.formatInr(lead.loanAmount)} · ${lead.area.ifBlank { lead.city }}",
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.merge(FlmsNumericStyle.copy(fontWeight = FontWeight.Medium)),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

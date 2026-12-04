@@ -234,29 +234,173 @@ export function buildAuditLogPayload({
   return payload;
 }
 
-/** Formats Firestore errors into clear, actionable administrator/staff guidance. */
-export function formatFirebaseError(err, fallback = "Operation failed.") {
-  const code = err?.code || "";
-  if (code === "permission-denied") {
-    return "Permission denied by Firestore security rules. Ensure your Admin/Role privileges and required fields are valid.";
+export const FLMS_BRIDGE_CONFIG = {
+  defaultPort: 4179,
+  host: "127.0.0.1",
+  requestTimeoutMs: 25000,
+  healthTimeoutMs: 3500
+};
+
+export function getLocalAdminBridgeUrl(port = FLMS_BRIDGE_CONFIG.defaultPort) {
+  const numeric = Number(port) || FLMS_BRIDGE_CONFIG.defaultPort;
+  const safePort = numeric >= 1024 && numeric <= 65535 ? numeric : FLMS_BRIDGE_CONFIG.defaultPort;
+  return `http://${FLMS_BRIDGE_CONFIG.host}:${safePort}`;
+}
+
+export function slugifyMasterId(prefix, rawValue, maxLen = 72) {
+  const slug = String(rawValue || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  const cleanPrefix = String(prefix || "").trim().replace(/[^a-z0-9_]/gi, "").toLowerCase();
+  const combined = cleanPrefix ? `${cleanPrefix}_${slug || "item"}` : slug || "item";
+  return combined.slice(0, maxLen);
+}
+
+/** Generates a safe client correlation ID without leaking internal secrets or tokens. */
+export function buildDiagnosticRef() {
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const time = (Date.now() % 100000).toString().padStart(5, "0");
+  return `FLMS-${time}-${rand}`;
+}
+
+/** Formats Firestore and Auth errors into clear, plain-language guidance without raw SDK JSON dumps. */
+export function formatFirebaseError(err, fallback = "Operation failed. Please try again.") {
+  const code = String(err?.code || "").trim().toLowerCase();
+  const rawMsg = String(err?.message || "").trim();
+  const lowerMsg = rawMsg.toLowerCase();
+
+  if (code === "permission-denied" || lowerMsg.includes("missing or insufficient permissions")) {
+    return "You do not have permission for this action, or required fields did not pass validation.";
   }
-  if (code === "unavailable" || code === "network-request-failed") {
-    return "Network unavailable. Changes could not be confirmed by Firebase.";
+  if (code === "unauthenticated" || code === "auth/user-token-expired" || lowerMsg.includes("unauthenticated")) {
+    return "Your session expired. Sign in again to continue.";
   }
-  if (code === "auth/wrong-password" || code === "auth/invalid-credential" || code === "auth/user-not-found") {
-    return "Invalid Login ID or password.";
+  if (code === "unavailable" || code === "auth/network-request-failed" || lowerMsg.includes("network-request-failed") || lowerMsg.includes("failed to fetch") || lowerMsg.includes("offline")) {
+    return "Network connection unavailable. Check your internet access and try again.";
+  }
+  if (code === "deadline-exceeded" || lowerMsg.includes("timeout") || lowerMsg.includes("timed out")) {
+    return "The request took too long to complete. Verify connection stability and retry.";
+  }
+  if (code === "already-exists" || code === "auth/email-already-in-use") {
+    return "A record or Login ID with this identifier already exists.";
+  }
+  if (code === "not-found") {
+    return "The requested record was not found or may have been removed.";
+  }
+  if (code === "failed-precondition") {
+    return "This action cannot be completed right now because a prerequisite state or index is missing.";
+  }
+  if (code === "resource-exhausted") {
+    return "Service quota or rate limit temporarily reached. Wait a moment before retrying.";
+  }
+  if (code === "invalid-argument") {
+    return "One or more entered values are invalid. Review the highlighted fields and try again.";
+  }
+  if (code === "cancelled" || code === "aborted") {
+    return "The operation was interrupted before completion. Please try again.";
+  }
+  if (code === "auth/wrong-password" || code === "auth/invalid-credential" || code === "auth/user-not-found" || code === "auth/invalid-email") {
+    return "Invalid Login ID or password. Check your credentials and try again.";
+  }
+  if (code === "auth/user-disabled") {
+    return "This account has been disabled. Contact your Administrator for assistance.";
   }
   if (code === "auth/too-many-requests") {
-    return "Too many failed attempts. Firebase temporarily locked sign-in; wait a few minutes or contact Admin.";
+    return "Too many sign-in attempts. Wait a few minutes before trying again or contact your Administrator.";
   }
   if (code === "auth/requires-recent-login") {
-    return "Security check: sign in again with your current password before changing credentials.";
+    return "For security, sign in again with your current password before updating credentials.";
   }
-  if (code === "auth/email-already-in-use") {
-    return "This Login ID / Auth account already exists in Firebase Authentication.";
+  if (code === "auth/weak-password") {
+    return "Password does not meet security requirements (minimum 8 characters with uppercase, lowercase, digit, and special character).";
   }
   if (code === "auth/operation-not-allowed") {
-    return "Email/Password sign-in is disabled in Firebase Console > Authentication > Sign-in method.";
+    return "Password sign-in is currently disabled for this workspace. Contact your Administrator.";
   }
-  return err?.message || fallback;
+
+  // Avoid bubbling raw Firebase internal strings or JSON payloads directly to users
+  if (!rawMsg || rawMsg.startsWith("FirebaseError:") || rawMsg.startsWith("{") || lowerMsg.includes("projects/")) {
+    return fallback;
+  }
+  return rawMsg.length > 220 ? `${rawMsg.slice(0, 217)}...` : rawMsg;
 }
+
+/** Maps Local Admin Bridge HTTP/network errors into clear Admin action guidance. */
+export function formatBridgeError(err, fallback = "Unable to complete provisioning request.") {
+  const code = String(err?.code || "").trim().toUpperCase();
+  const msg = String(err?.message || "").trim();
+  const lower = msg.toLowerCase();
+
+  if (code === "BRIDGE_UNREACHABLE" || lower.includes("failed to fetch") || lower.includes("econnrefused") || lower.includes("networkerror")) {
+    return "Admin Desktop Bridge is not reachable on this workstation. Start the Desktop Bridge service on port 4179 and click Retry Check.";
+  }
+  if (code === "BRIDGE_TIMEOUT" || err?.name === "AbortError") {
+    return "The provisioning request timed out waiting for the Desktop Bridge. Use 'Check Operation Status' with the same Operation ID before retrying.";
+  }
+  if (code === "ADC_REQUIRED" || code === "ADC_MISMATCH" || lower.includes("application default credentials")) {
+    return msg || "Workstation Google ADC credentials are missing or do not match your signed-in Admin account.";
+  }
+  if (code === "PERMISSION_DENIED" || code === "UNAUTHENTICATED") {
+    return msg || "You are not authorized to provision this employee account.";
+  }
+  return msg || fallback;
+}
+
+export function isProductApplicable(product, role, branchId) {
+  if (!product || product.active === false || product.archived) return false;
+  if (product.applicableRoles && Array.isArray(product.applicableRoles) && product.applicableRoles.length > 0) {
+    if (role && !product.applicableRoles.includes(role)) return false;
+  }
+  if (product.applicableBranches && Array.isArray(product.applicableBranches) && product.applicableBranches.length > 0) {
+    if (branchId && !product.applicableBranches.includes(branchId)) return false;
+  }
+  return true;
+}
+
+export function validateProductLoanAmount(product, amount) {
+  const amt = Number(amount || 0);
+  const minAmt = Number(product?.minLoanAmount || 10000);
+  const maxAmt = Number(product?.maxLoanAmount || 50000000);
+  if (amt < minAmt) return `Minimum loan amount for ${product?.product || "Selected Product"} is ${fmtInr(minAmt)}.`;
+  if (amt > maxAmt) return `Maximum loan amount for ${product?.product || "Selected Product"} is ${fmtInr(maxAmt)}.`;
+  return null;
+}
+
+export function isDynamicFieldVisible(def, role, values = {}, platform = "WEB") {
+  if (!def || def.active === false || def.archived) return false;
+  if (def.platform && def.platform !== "ALL" && def.platform !== platform) return false;
+  if (def.applicableRoles && Array.isArray(def.applicableRoles) && def.applicableRoles.length > 0) {
+    if (role && !def.applicableRoles.includes(role)) return false;
+  }
+  if (def.conditionalField && def.conditionalValue !== undefined) {
+    const actual = values[def.conditionalField];
+    if (String(actual) !== String(def.conditionalValue)) return false;
+  }
+  return true;
+}
+
+export function validateDynamicFieldValue(def, rawValue) {
+  const val = String(rawValue ?? "").trim();
+  if (def.required && !val) return `${def.label || def.key} is required.`;
+  if (def.fieldType === "NUMBER" && val !== "") {
+    const num = Number(val);
+    if (Number.isNaN(num)) return `${def.label} must be a valid number.`;
+    if (def.min !== undefined && num < Number(def.min)) return `${def.label} cannot be less than ${def.min}.`;
+    if (def.max !== undefined && num > Number(def.max)) return `${def.label} cannot exceed ${def.max}.`;
+  }
+  if (def.fieldType === "TEXT" && val !== "") {
+    if (def.minLength !== undefined && val.length < Number(def.minLength)) return `${def.label} must be at least ${def.minLength} characters.`;
+    if (def.maxLength !== undefined && val.length > Number(def.maxLength)) return `${def.label} cannot exceed ${def.maxLength} characters.`;
+    if (def.regexPattern) {
+      try {
+        const re = new RegExp(def.regexPattern);
+        if (!re.test(val)) return `${def.label} format is invalid.`;
+      } catch (_) {}
+    }
+  }
+  return null;
+}
+
+

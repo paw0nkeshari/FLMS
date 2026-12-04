@@ -3,6 +3,7 @@ package com.example
 import com.example.auth.AuthValidation
 import com.example.auth.SessionTimeoutManager
 import com.example.auth.SessionTimeoutPolicy
+import com.example.data.firebase.FlmsErrorMapper
 import com.example.data.local.PendingFormEntity
 import com.example.data.model.DocType
 import com.example.data.model.DocVerificationStatus
@@ -11,6 +12,7 @@ import com.example.data.model.EmployeeProfile
 import com.example.data.model.FlmsFormatters
 import com.example.data.model.Lead
 import com.example.data.model.LeadStatus
+import com.example.data.model.MasterDataValidator
 import com.example.data.model.MediaRetentionPolicyHelper
 import com.example.data.model.PermissionActionEntry
 import com.example.data.model.PermissionCatalogEntry
@@ -817,5 +819,86 @@ class ExampleUnitTest {
         assertEquals("CANCELLED", reopen.fields["mediaRetentionStatus"])
         assertNull(reopen.fields["operationId"])
         assertEquals(rej.operationId, reopen.fields["cancelledOperationId"])
+    }
+
+    @Test
+    fun flmsErrorMapper_mapsCodesNetworkAndStripsTechnicalInternals() {
+        val fallback = "Unable to save right now."
+
+        assertTrue(
+            FlmsErrorMapper.mapCodeMessage("PERMISSION_DENIED", null, fallback)
+                .contains("permission", ignoreCase = true)
+        )
+        assertTrue(
+            FlmsErrorMapper.mapCodeMessage("UNAVAILABLE", null, fallback)
+                .contains("unavailable", ignoreCase = true)
+        )
+        assertTrue(
+            FlmsErrorMapper.mapCodeMessage("DEADLINE_EXCEEDED", null, fallback)
+                .contains("unavailable", ignoreCase = true)
+        )
+        assertTrue(
+            FlmsErrorMapper.mapCodeMessage("ERROR_WRONG_PASSWORD", null, fallback)
+                .contains("Invalid Login ID", ignoreCase = true)
+        )
+        assertTrue(
+            FlmsErrorMapper.mapCodeMessage("ERROR_USER_DISABLED", null, fallback)
+                .contains("deactivated", ignoreCase = true)
+        )
+
+        val unknownHostMsg = FlmsErrorMapper.toUserMessage(
+            java.net.UnknownHostException("firestore.googleapis.com"),
+            fallback
+        )
+        assertTrue(unknownHostMsg.contains("internet", ignoreCase = true))
+
+        val leakedSdk = "com.google.firebase.firestore.FirebaseFirestoreException: projects/gen-lang-client/databases/(default) Status{code=INTERNAL}"
+        assertEquals(fallback, FlmsErrorMapper.sanitizeReadableMessage(leakedSdk, fallback))
+
+        val leakedArg = IllegalArgumentException("Country code already exists.")
+        assertEquals("Country code already exists.", FlmsErrorMapper.toUserMessage(leakedArg, fallback))
+    }
+
+    @Test
+    fun masterDataValidator_enforcesGeoDsaAndBranchConstraints() {
+        assertNotNull(MasterDataValidator.validateGeoCountry("India", "I"))
+        assertNull(MasterDataValidator.validateGeoCountry("India", "IN"))
+
+        assertNotNull(MasterDataValidator.validateGeoState("", "Maharashtra", "MH"))
+        assertNull(MasterDataValidator.validateGeoState("country_in", "Maharashtra", "MH"))
+
+        assertNotNull(MasterDataValidator.validateGeoDistrict("", "Jaipur"))
+        assertNull(MasterDataValidator.validateGeoDistrict("state_rj", "Jaipur"))
+
+        assertNotNull(MasterDataValidator.validateDsaPartner("A", "Apex", "9876543210", "br_1", 1.5))
+        assertNotNull(MasterDataValidator.validateDsaPartner("DSA-1", "Apex", "98765", "br_1", 1.5))
+        assertNotNull(MasterDataValidator.validateDsaPartner("DSA-1", "Apex", "9876543210", "", 1.5))
+        assertNotNull(MasterDataValidator.validateDsaPartner("DSA-1", "Apex", "9876543210", "br_1", 25.0))
+        assertNull(MasterDataValidator.validateDsaPartner("DSA-105", "Apex FinServe", "9876543210", "br_west", 2.0))
+
+        assertNotNull(MasterDataValidator.validateBranch("A", "BR1", "Pune", "MH"))
+        assertNull(MasterDataValidator.validateBranch("Pune Central", "BR_PUNE", "Pune", "Maharashtra"))
+    }
+
+    @Test
+    fun permissionResolver_resolvesCanManageDsaPermissionKey() {
+        val bmProfile = EmployeeProfile(userId = "bm_1", role = "BM", status = "ACTIVE", branchId = "br_west")
+        val deniedByDefault = PermissionResolver.resolve(
+            profile = bmProfile,
+            backendAdminOrPortalOk = false,
+            catalog = emptyMap(),
+            rolePerms = emptyMap(),
+            userOverrides = emptyMap()
+        )
+        assertFalse(deniedByDefault.canManageDsa)
+
+        val granted = PermissionResolver.resolve(
+            profile = bmProfile,
+            backendAdminOrPortalOk = false,
+            catalog = mapOf("dsa.manage" to PermissionCatalogEntry(permKey = "dsa.manage", featureEnabled = true)),
+            rolePerms = emptyMap(),
+            userOverrides = mapOf("dsa.manage" to PermissionActionEntry(effect = "ALLOW", actions = mapOf("edit" to true)))
+        )
+        assertTrue(granted.canManageDsa)
     }
 }

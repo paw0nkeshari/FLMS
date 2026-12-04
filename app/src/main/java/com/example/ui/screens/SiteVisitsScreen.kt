@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import com.example.data.firebase.FlmsErrorMapper
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -113,7 +114,7 @@ fun SiteVisitsScreen(
                 }
                 .onFailure { err ->
                     isLocating = false
-                    locationError = err.localizedMessage ?: "Unable to capture GPS coordinates."
+                    locationError = FlmsErrorMapper.toUserMessage(err, "Unable to capture GPS coordinates.")
                 }
         }
     }

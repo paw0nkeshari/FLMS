@@ -43,7 +43,10 @@ import com.example.data.model.Lead
 import com.example.data.model.LeadDocumentMeta
 import com.example.data.model.LeadHistoryEntry
 import com.example.data.model.LeadStatus
+import com.example.data.model.LoanCatalogItem
+import com.example.data.model.MasterDataValidator
 import com.example.ui.components.DocumentThumbnailTile
+import com.example.ui.components.FlmsBannerCard
 import com.example.ui.components.FlmsDropdownField
 import com.example.ui.components.FlmsLabeledTextField
 import com.example.ui.components.KycDocumentViewerDialog
@@ -313,22 +316,31 @@ fun AddBranchDialog(
     var code by remember { mutableStateOf("") }
     var city by remember { mutableStateOf("") }
     var state by remember { mutableStateOf("") }
+    val validationError = MasterDataValidator.validateBranch(name, code, city, state)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add Branch") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                FlmsLabeledTextField(label = "Branch name", value = name, onValueChange = { name = it }, placeholder = "Pune Central")
-                FlmsLabeledTextField(label = "Code", value = code, onValueChange = { code = it }, placeholder = "BR_PUNE")
-                FlmsLabeledTextField(label = "City", value = city, onValueChange = { city = it }, placeholder = "Pune")
-                FlmsLabeledTextField(label = "State", value = state, onValueChange = { state = it }, placeholder = "Maharashtra")
+                FlmsLabeledTextField(label = "Branch name *", value = name, onValueChange = { name = it }, placeholder = "Pune Central")
+                FlmsLabeledTextField(
+                    label = "Code *",
+                    value = code,
+                    onValueChange = { code = it.uppercase().filter { c -> c.isLetterOrDigit() || c == '_' || c == '-' }.take(24) },
+                    placeholder = "BR_PUNE"
+                )
+                FlmsLabeledTextField(label = "City *", value = city, onValueChange = { city = it }, placeholder = "Pune")
+                FlmsLabeledTextField(label = "State *", value = state, onValueChange = { state = it }, placeholder = "Maharashtra")
+                if ((name.isNotBlank() || code.isNotBlank()) && validationError != null) {
+                    FlmsBannerCard(message = validationError, isError = true)
+                }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = name.isNotBlank() && code.isNotBlank() && city.isNotBlank() && state.isNotBlank(),
-                onClick = { onSave(name, code, city, state) }
+                enabled = validationError == null,
+                onClick = { onSave(name.trim(), code.trim(), city.trim(), state.trim()) }
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
@@ -341,7 +353,8 @@ fun AddAreaDialog(
     onDismiss: () -> Unit,
     onSave: (String, String, String) -> Unit
 ) {
-    var selectedBranch by remember(branches) { mutableStateOf(branches.firstOrNull()) }
+    val activeBranches = remember(branches) { branches.filter { it.active && !it.archived } }
+    var selectedBranch by remember(activeBranches) { mutableStateOf(activeBranches.firstOrNull()) }
     var areaName by remember { mutableStateOf("") }
     var pinCode by remember { mutableStateOf("") }
 
@@ -351,15 +364,16 @@ fun AddAreaDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlmsDropdownField(
-                    label = "Branch",
+                    label = "Active Branch *",
                     selectedValue = selectedBranch?.name.orEmpty(),
-                    placeholder = "Select branch",
-                    options = branches.map { it.name },
-                    onOptionSelected = { n -> selectedBranch = branches.firstOrNull { it.name == n } }
+                    placeholder = if (activeBranches.isEmpty()) "No active branches" else "Select branch",
+                    options = activeBranches.map { it.name },
+                    enabled = activeBranches.isNotEmpty(),
+                    onOptionSelected = { n -> selectedBranch = activeBranches.firstOrNull { it.name == n } }
                 )
-                FlmsLabeledTextField(label = "Area name", value = areaName, onValueChange = { areaName = it }, placeholder = "Kothrud")
+                FlmsLabeledTextField(label = "Area name *", value = areaName, onValueChange = { areaName = it }, placeholder = "Kothrud")
                 FlmsLabeledTextField(
-                    label = "Default PIN code",
+                    label = "Default PIN code *",
                     value = pinCode,
                     onValueChange = { pinCode = it.filter { c -> c.isDigit() }.take(6) },
                     placeholder = "411038",
@@ -369,29 +383,60 @@ fun AddAreaDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = selectedBranch != null && areaName.isNotBlank() && pinCode.length >= 4,
-                onClick = { selectedBranch?.let { onSave(it.id, areaName, pinCode) } }
+                enabled = selectedBranch != null && areaName.trim().length >= 2 && pinCode.length >= 4,
+                onClick = { selectedBranch?.let { onSave(it.id, areaName.trim(), pinCode) } }
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
+data class CatalogItemFormResult(
+    val itemId: String?,
+    val productType: String,
+    val productCategory: String,
+    val product: String,
+    val scheme: String,
+    val productCode: String,
+    val purpose: String,
+    val subPurpose: String,
+    val minLoanAmount: Long,
+    val maxLoanAmount: Long,
+    val minInterestRate: Double,
+    val maxInterestRate: Double,
+    val minTenureMonths: Int,
+    val maxTenureMonths: Int,
+    val displayOrder: Int,
+    val applicableRoles: List<String>,
+    val applicableBranches: List<String>
+)
+
 @Composable
 fun AddCatalogItemDialog(
+    existingItem: LoanCatalogItem? = null,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, String) -> Unit
+    onSave: (CatalogItemFormResult) -> Unit
 ) {
-    var productType by remember { mutableStateOf("Unsecured") }
-    var category by remember { mutableStateOf("MSME Finance") }
-    var product by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var purpose by remember { mutableStateOf("") }
-    var subPurpose by remember { mutableStateOf("") }
+    var productType by remember(existingItem) { mutableStateOf(existingItem?.productType?.ifBlank { "Unsecured" } ?: "Unsecured") }
+    var category by remember(existingItem) { mutableStateOf(existingItem?.productCategory?.ifBlank { "MSME Finance" } ?: "MSME Finance") }
+    var product by remember(existingItem) { mutableStateOf(existingItem?.product.orEmpty()) }
+    var scheme by remember(existingItem) { mutableStateOf(existingItem?.scheme.orEmpty()) }
+    var code by remember(existingItem) { mutableStateOf(existingItem?.productCode.orEmpty()) }
+    var purpose by remember(existingItem) { mutableStateOf(existingItem?.purpose.orEmpty()) }
+    var subPurpose by remember(existingItem) { mutableStateOf(existingItem?.subPurpose.orEmpty()) }
+    var minAmountText by remember(existingItem) { mutableStateOf((existingItem?.minLoanAmount ?: 50_000L).toString()) }
+    var maxAmountText by remember(existingItem) { mutableStateOf((existingItem?.maxLoanAmount ?: 50_000_000L).toString()) }
+    var minRateText by remember(existingItem) { mutableStateOf((existingItem?.minInterestRate ?: 8.5).toString()) }
+    var maxRateText by remember(existingItem) { mutableStateOf((existingItem?.maxInterestRate ?: 24.0).toString()) }
+    var minTenureText by remember(existingItem) { mutableStateOf((existingItem?.minTenureMonths ?: 6).toString()) }
+    var maxTenureText by remember(existingItem) { mutableStateOf((existingItem?.maxTenureMonths ?: 180).toString()) }
+    var displayOrderText by remember(existingItem) { mutableStateOf((existingItem?.displayOrder ?: 0).toString()) }
+    var rolesCsv by remember(existingItem) { mutableStateOf(existingItem?.applicableRoles?.joinToString(", ").orEmpty()) }
+    var branchesCsv by remember(existingItem) { mutableStateOf(existingItem?.applicableBranches?.joinToString(", ").orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Loan Product") },
+        title = { Text(if (existingItem == null) "Add Loan Product" else "Edit ${existingItem.product}") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -405,16 +450,118 @@ fun AddCatalogItemDialog(
                     onOptionSelected = { productType = it }
                 )
                 FlmsLabeledTextField(label = "Category", value = category, onValueChange = { category = it }, placeholder = "MSME Finance")
-                FlmsLabeledTextField(label = "Product name", value = product, onValueChange = { product = it }, placeholder = "Machinery Loan")
-                FlmsLabeledTextField(label = "Short code", value = code, onValueChange = { code = it }, placeholder = "ML")
-                FlmsLabeledTextField(label = "Purpose", value = purpose, onValueChange = { purpose = it }, placeholder = "Equipment Purchase")
-                FlmsLabeledTextField(label = "Sub-purpose", value = subPurpose, onValueChange = { subPurpose = it }, placeholder = "CNC Upgrade")
+                FlmsLabeledTextField(label = "Product name *", value = product, onValueChange = { product = it }, placeholder = "Machinery Loan")
+                FlmsLabeledTextField(label = "Scheme (optional)", value = scheme, onValueChange = { scheme = it }, placeholder = "MSME Growth Scheme")
+                FlmsLabeledTextField(label = "Short code *", value = code, onValueChange = { code = it }, placeholder = "ML")
+                FlmsLabeledTextField(label = "Purpose *", value = purpose, onValueChange = { purpose = it }, placeholder = "Equipment Purchase")
+                FlmsLabeledTextField(label = "Sub-purpose *", value = subPurpose, onValueChange = { subPurpose = it }, placeholder = "CNC Upgrade")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlmsLabeledTextField(
+                        label = "Min Amount (₹)",
+                        value = minAmountText,
+                        onValueChange = { minAmountText = it.filter { c -> c.isDigit() }.take(10) },
+                        placeholder = "50000",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FlmsLabeledTextField(
+                        label = "Max Amount (₹)",
+                        value = maxAmountText,
+                        onValueChange = { maxAmountText = it.filter { c -> c.isDigit() }.take(11) },
+                        placeholder = "50000000",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlmsLabeledTextField(
+                        label = "Min Rate (%)",
+                        value = minRateText,
+                        onValueChange = { minRateText = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
+                        placeholder = "8.5",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FlmsLabeledTextField(
+                        label = "Max Rate (%)",
+                        value = maxRateText,
+                        onValueChange = { maxRateText = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
+                        placeholder = "24.0",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlmsLabeledTextField(
+                        label = "Min Tenure (m)",
+                        value = minTenureText,
+                        onValueChange = { minTenureText = it.filter { c -> c.isDigit() }.take(4) },
+                        placeholder = "6",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FlmsLabeledTextField(
+                        label = "Max Tenure (m)",
+                        value = maxTenureText,
+                        onValueChange = { maxTenureText = it.filter { c -> c.isDigit() }.take(4) },
+                        placeholder = "180",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                FlmsLabeledTextField(
+                    label = "Display Order",
+                    value = displayOrderText,
+                    onValueChange = { displayOrderText = it.filter { c -> c.isDigit() }.take(4) },
+                    placeholder = "0",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                FlmsLabeledTextField(
+                    label = "Applicable Roles (CSV, blank = all)",
+                    value = rolesCsv,
+                    onValueChange = { rolesCsv = it.uppercase() },
+                    placeholder = "RM, LO, BM"
+                )
+                FlmsLabeledTextField(
+                    label = "Applicable Branch IDs (CSV, blank = all)",
+                    value = branchesCsv,
+                    onValueChange = { branchesCsv = it },
+                    placeholder = "br_mumbai_west"
+                )
             }
         },
         confirmButton = {
             TextButton(
                 enabled = product.isNotBlank() && code.isNotBlank() && purpose.isNotBlank() && subPurpose.isNotBlank(),
-                onClick = { onSave(productType, category, product, code, purpose, subPurpose) }
+                onClick = {
+                    val minAmt = (minAmountText.toLongOrNull() ?: 10_000L).coerceAtLeast(10_000L)
+                    val maxAmt = (maxAmountText.toLongOrNull() ?: 500_000_000L).coerceAtLeast(minAmt)
+                    val minRt = (minRateText.toDoubleOrNull() ?: 6.0).coerceIn(1.0, 60.0)
+                    val maxRt = (maxRateText.toDoubleOrNull() ?: 36.0).coerceAtLeast(minRt)
+                    val minTen = (minTenureText.toIntOrNull() ?: 6).coerceAtLeast(1)
+                    val maxTen = (maxTenureText.toIntOrNull() ?: 360).coerceAtLeast(minTen)
+                    onSave(
+                        CatalogItemFormResult(
+                            itemId = existingItem?.id?.takeIf { it.isNotBlank() },
+                            productType = productType.trim(),
+                            productCategory = category.trim(),
+                            product = product.trim(),
+                            scheme = scheme.trim(),
+                            productCode = code.trim(),
+                            purpose = purpose.trim(),
+                            subPurpose = subPurpose.trim(),
+                            minLoanAmount = minAmt,
+                            maxLoanAmount = maxAmt,
+                            minInterestRate = minRt,
+                            maxInterestRate = maxRt,
+                            minTenureMonths = minTen,
+                            maxTenureMonths = maxTen,
+                            displayOrder = displayOrderText.toIntOrNull() ?: 0,
+                            applicableRoles = rolesCsv.split(',').map { it.trim().uppercase() }.filter { it.isNotBlank() },
+                            applicableBranches = branchesCsv.split(',').map { it.trim() }.filter { it.isNotBlank() }
+                        )
+                    )
+                }
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
@@ -427,48 +574,70 @@ fun AddDsaDialog(
     onDismiss: () -> Unit,
     onSave: (String, String, String, String, String, Double) -> Unit
 ) {
+    val activeBranches = remember(branches) { branches.filter { it.active && !it.archived } }
     var dsaCode by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var mobile by remember { mutableStateOf("") }
-    var selectedBranch by remember(branches) { mutableStateOf(branches.firstOrNull()) }
+    var selectedBranch by remember(activeBranches) { mutableStateOf(activeBranches.firstOrNull()) }
     var rateText by remember { mutableStateOf("1.5") }
+
+    val parsedRate = rateText.toDoubleOrNull() ?: Double.NaN
+    val validationError = MasterDataValidator.validateDsaPartner(
+        dsaCode = dsaCode,
+        name = name,
+        mobile = mobile,
+        branchId = selectedBranch?.id.orEmpty(),
+        commissionPercent = parsedRate
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add DSA Partner") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlmsLabeledTextField(label = "DSA Code", value = dsaCode, onValueChange = { dsaCode = it.uppercase() }, placeholder = "DSA-305")
-                FlmsLabeledTextField(label = "Partner / Firm name", value = name, onValueChange = { name = it }, placeholder = "Apex FinServe")
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 FlmsLabeledTextField(
-                    label = "Mobile",
+                    label = "DSA Code *",
+                    value = dsaCode,
+                    onValueChange = { dsaCode = it.uppercase().filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' }.take(32) },
+                    placeholder = "DSA-305"
+                )
+                FlmsLabeledTextField(label = "Partner / Firm name *", value = name, onValueChange = { name = it }, placeholder = "Apex FinServe")
+                FlmsLabeledTextField(
+                    label = "Mobile * (10–15 digits)",
                     value = mobile,
-                    onValueChange = { mobile = it.filter { c -> c.isDigit() }.take(10) },
+                    onValueChange = { mobile = it.filter { c -> c.isDigit() }.take(15) },
                     placeholder = "9876543210",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
                 )
                 FlmsDropdownField(
-                    label = "Branch",
+                    label = "Active Branch *",
                     selectedValue = selectedBranch?.name.orEmpty(),
-                    placeholder = "Select branch",
-                    options = branches.map { it.name },
-                    onOptionSelected = { n -> selectedBranch = branches.firstOrNull { it.name == n } }
+                    placeholder = if (activeBranches.isEmpty()) "No active branches" else "Select branch",
+                    options = activeBranches.map { it.name },
+                    enabled = activeBranches.isNotEmpty(),
+                    onOptionSelected = { n -> selectedBranch = activeBranches.firstOrNull { it.name == n } }
                 )
                 FlmsLabeledTextField(
-                    label = "Default commission (%)",
+                    label = "Default commission (0–20%)",
                     value = rateText,
                     onValueChange = { rateText = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
                     placeholder = "1.5",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
+                if ((dsaCode.isNotBlank() || name.isNotBlank() || mobile.isNotBlank() || activeBranches.isEmpty()) && validationError != null) {
+                    FlmsBannerCard(message = validationError, isError = true)
+                }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = dsaCode.isNotBlank() && name.isNotBlank() && mobile.length == 10 && selectedBranch != null,
+                enabled = validationError == null && selectedBranch != null,
                 onClick = {
-                    val b = selectedBranch!!
-                    onSave(dsaCode, name, mobile, b.id, b.name, rateText.toDoubleOrNull() ?: 1.5)
+                    val b = selectedBranch ?: return@TextButton
+                    onSave(dsaCode.trim(), name.trim(), mobile, b.id, b.name, parsedRate)
                 }
             ) { Text("Save") }
         },

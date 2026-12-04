@@ -4,28 +4,38 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// Brand & Surface Palette (#561599, #ED5B00, #FFFFFF, #D87333, #E68F55)
-val FlmsPurple = Color(0xFF561599)
-val FlmsPurpleDeep = Color(0xFF3E0E70)
-val FlmsPurpleLight = Color(0xFF7229BD)
-val FlmsOrange = Color(0xFFED5B00)
-val FlmsCopper = Color(0xFFD87333)
-val FlmsApricot = Color(0xFFE68F55)
+// Primary Indigo Fintech Palette & Semantic Palette
+val FlmsDeepIndigo = Color(0xFF1E1B4B)
+val FlmsElectricIndigo = Color(0xFF4338CA)
+val FlmsIndigoBright = Color(0xFF6366F1)
+val FlmsIndigoSoft = Color(0xFFEEF2FF)
+val FlmsEmerald = Color(0xFF10B981)
+val FlmsAmber = Color(0xFFF59E0B)
+val FlmsRose = Color(0xFFEF4444)
 val FlmsWhite = Color(0xFFFFFFFF)
 
-val FlmsBackgroundLight = Color(0xFFFAF8FC)
-val FlmsSurfaceLight = Color(0xFFFFFFFF)
-val FlmsSurfaceVariantLight = Color(0xFFF4EEFA)
-val FlmsOutlineLight = Color(0xFFE7DDF2)
-val FlmsTextPrimaryLight = Color(0xFF1D1230)
-val FlmsTextSecondaryLight = Color(0xFF645A78)
+// Backwards-compatible aliases mapped to the Indigo palette
+val FlmsPurple = FlmsDeepIndigo
+val FlmsPurpleDeep = Color(0xFF131135)
+val FlmsPurpleLight = FlmsElectricIndigo
+val FlmsOrange = FlmsElectricIndigo
+val FlmsCopper = FlmsAmber
+val FlmsApricot = Color(0xFFFBBF24)
 
-val FlmsBackgroundDark = Color(0xFF120D1A)
-val FlmsSurfaceDark = Color(0xFF1C1528)
-val FlmsSurfaceVariantDark = Color(0xFF281F38)
-val FlmsOutlineDark = Color(0xFF3A2E52)
-val FlmsTextPrimaryDark = Color(0xFFFFFFFF)
-val FlmsTextSecondaryDark = Color(0xFFCBBEE0)
+val FlmsBackgroundLight = Color(0xFFF8FAFC)
+val FlmsSurfaceLight = Color(0xFFFFFFFF)
+val FlmsSurfaceVariantLight = Color(0xFFF1F5F9)
+val FlmsOutlineLight = Color(0xFFE2E8F0)
+val FlmsTextPrimaryLight = Color(0xFF0F172A)
+val FlmsTextSecondaryLight = Color(0xFF475569)
+
+// True AMOLED Dark Theme (#000000 canvas, #0B0D14 card surfaces, #1E2438 borders)
+val FlmsBackgroundDark = Color(0xFF000000)
+val FlmsSurfaceDark = Color(0xFF0B0D14)
+val FlmsSurfaceVariantDark = Color(0xFF131726)
+val FlmsOutlineDark = Color(0xFF1E2438)
+val FlmsTextPrimaryDark = Color(0xFFF8FAFC)
+val FlmsTextSecondaryDark = Color(0xFF94A3B8)
 
 @Immutable
 data class FlmsSemanticColors(
@@ -57,59 +67,59 @@ data class FlmsSemanticColors(
 )
 
 val LightFlmsSemanticColors = FlmsSemanticColors(
-    headerStart = Color(0xFF561599),
-    headerEnd = Color(0xFF7024BC),
+    headerStart = Color(0xFF1E1B4B),
+    headerEnd = Color(0xFF4338CA),
     headerGlass = Color(0x28FFFFFF),
     onHeader = Color(0xFFFFFFFF),
-    onHeaderMuted = Color(0xFFEBDCFF),
-    cardBorder = Color(0xFFEAE1F5),
+    onHeaderMuted = Color(0xFFC7D2FE),
+    cardBorder = Color(0xFFE2E8F0),
     inputBackground = Color(0xFFFFFFFF),
-    progressTrack = Color(0x38FFFFFF),
-    progressAmber = Color(0xFFED5B00),
-    infoBg = Color(0xFFF3E8FF),
-    infoFg = Color(0xFF561599),
-    warningBg = Color(0xFFFFEFE5),
-    warningFg = Color(0xFFD87333),
-    warningBannerBg = Color(0xFFFFEDE1),
-    dangerBg = Color(0xFFFFE9EC),
-    dangerFg = Color(0xFFC81E3A),
-    dangerBorder = Color(0xFFF7CCD3),
-    successBg = Color(0xFFDCF7E6),
-    successFg = Color(0xFF15803D),
-    skyBg = Color(0xFFFFF2E8),
-    skyFg = Color(0xFFED5B00),
-    locationPanelBg = Color(0xFFECFDF3),
-    locationPanelBorder = Color(0xFFBCEBD0),
-    chartPrincipal = Color(0xFF561599),
-    chartInterest = Color(0xFFED5B00)
+    progressTrack = Color(0x33FFFFFF),
+    progressAmber = Color(0xFFF59E0B),
+    infoBg = Color(0xFFEEF2FF),
+    infoFg = Color(0xFF4338CA),
+    warningBg = Color(0xFFFEF3C7),
+    warningFg = Color(0xFF92400E),
+    warningBannerBg = Color(0xFFFFFBEB),
+    dangerBg = Color(0xFFFEE2E2),
+    dangerFg = Color(0xFF991B1B),
+    dangerBorder = Color(0xFFFECACA),
+    successBg = Color(0xFFD1FAE5),
+    successFg = Color(0xFF065F46),
+    skyBg = Color(0xFFE0E7FF),
+    skyFg = Color(0xFF3730A3),
+    locationPanelBg = Color(0xFFECFDF5),
+    locationPanelBorder = Color(0xFFA7F3D0),
+    chartPrincipal = Color(0xFF4338CA),
+    chartInterest = Color(0xFFF59E0B)
 )
 
 val DarkFlmsSemanticColors = FlmsSemanticColors(
-    headerStart = Color(0xFF3E0E70),
-    headerEnd = Color(0xFF561599),
-    headerGlass = Color(0x26FFFFFF),
-    onHeader = Color(0xFFFFFFFF),
-    onHeaderMuted = Color(0xFFE3D2FF),
-    cardBorder = Color(0xFF362A4C),
-    inputBackground = Color(0xFF231B32),
-    progressTrack = Color(0x33FFFFFF),
-    progressAmber = Color(0xFFE68F55),
-    infoBg = Color(0xFF3A1D62),
-    infoFg = Color(0xFFD6B4FF),
-    warningBg = Color(0xFF422614),
-    warningFg = Color(0xFFE68F55),
-    warningBannerBg = Color(0xFF3A2010),
-    dangerBg = Color(0xFF441B25),
-    dangerFg = Color(0xFFFF8FA0),
-    dangerBorder = Color(0xFF6E2938),
-    successBg = Color(0xFF143A26),
-    successFg = Color(0xFF6EE7A0),
-    skyBg = Color(0xFF4A230D),
-    skyFg = Color(0xFFE68F55),
-    locationPanelBg = Color(0xFF132D22),
-    locationPanelBorder = Color(0xFF22543D),
-    chartPrincipal = Color(0xFFB580FF),
-    chartInterest = Color(0xFFED5B00)
+    headerStart = Color(0xFF0B0D14),
+    headerEnd = Color(0xFF1E1B4B),
+    headerGlass = Color(0x24FFFFFF),
+    onHeader = Color(0xFFF8FAFC),
+    onHeaderMuted = Color(0xFFA5B4FC),
+    cardBorder = Color(0xFF1E2438),
+    inputBackground = Color(0xFF0F131F),
+    progressTrack = Color(0x28FFFFFF),
+    progressAmber = Color(0xFFFBBF24),
+    infoBg = Color(0xFF1E1B4B),
+    infoFg = Color(0xFFA5B4FC),
+    warningBg = Color(0xFF332206),
+    warningFg = Color(0xFFFCD34D),
+    warningBannerBg = Color(0xFF281A04),
+    dangerBg = Color(0xFF3B1219),
+    dangerFg = Color(0xFFFCA5A5),
+    dangerBorder = Color(0xFF5C1D28),
+    successBg = Color(0xFF063222),
+    successFg = Color(0xFF6EE7B7),
+    skyBg = Color(0xFF172042),
+    skyFg = Color(0xFF93C5FD),
+    locationPanelBg = Color(0xFF08281D),
+    locationPanelBorder = Color(0xFF134E39),
+    chartPrincipal = Color(0xFF818CF8),
+    chartInterest = Color(0xFFFBBF24)
 )
 
 val LocalFlmsColors = staticCompositionLocalOf { LightFlmsSemanticColors }

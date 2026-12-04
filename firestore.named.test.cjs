@@ -416,3 +416,124 @@ test("7. Named DB restricts media_retention policy writes to Owner/Admin only an
   await assertSucceeds(getDocs(collection(ownerNamedDb, "media_cleanup_runs")));
   await assertFails(getDocs(collection(aliceNamedDb, "media_cleanup_runs")));
 });
+
+test("8. Named DB enforces geo.manage, dsa.manage, master code lengths, and delegated audit logs", async () => {
+  await seedOwnerAdminOnNamedDb();
+  await setDoc(doc(adminNamedDb, "users", ALICE_UID), validProfile(ALICE_UID, "RM"));
+  await setDoc(doc(adminNamedDb, "users", COO_UID), validProfile(COO_UID, "COO"));
+  await setDoc(doc(adminNamedDb, "user_permissions", COO_UID), {
+    overrides: {
+      "geo.manage": { effect: "ALLOW", actions: { edit: true, delete: true } },
+      "dsa.manage": { effect: "ALLOW", actions: { edit: true, delete: true } }
+    }
+  });
+
+  const now = new Date(Date.now() - 1000);
+
+  // Regular RM without geo.manage or dsa.manage is denied
+  await assertFails(
+    setDoc(doc(aliceNamedDb, "geo_countries", "country_in"), {
+      name: "India",
+      code: "IN",
+      active: true,
+      archived: false,
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceNamedDb, "dsa_partners", "dsa_101"), {
+      dsaCode: "DSA-101",
+      name: "Apex FinServe",
+      mobile: "9876543210",
+      branchId: "br_mumbai_west",
+      branchName: "Mumbai West",
+      active: true,
+      archived: false,
+      createdAt: now,
+    })
+  );
+
+  // Country code < 2 chars is rejected even for geo.manage
+  await assertFails(
+    setDoc(doc(cooNamedDb, "geo_countries", "country_x"), {
+      name: "XLand",
+      code: "X",
+      active: true,
+      archived: false,
+      createdAt: now,
+    })
+  );
+
+  // Delegated geo.manage COO can create country, state, district, and write admin_audit_logs
+  await assertSucceeds(
+    setDoc(doc(cooNamedDb, "geo_countries", "country_in"), {
+      name: "India",
+      code: "IN",
+      active: true,
+      archived: false,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(cooNamedDb, "geo_states", "state_rj"), {
+      countryId: "country_in",
+      name: "Rajasthan",
+      code: "RJ",
+      active: true,
+      archived: false,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(cooNamedDb, "geo_districts", "dist_jaipur"), {
+      stateId: "state_rj",
+      stateName: "Rajasthan",
+      name: "Jaipur",
+      active: true,
+      archived: false,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(cooNamedDb, "admin_audit_logs", "log_geo_1"), {
+      actorUid: COO_UID,
+      actorName: "Aarav Sharma",
+      targetType: "GEO_COUNTRY",
+      targetId: "country_in",
+      action: "UPSERT",
+      reason: "Created India geography master",
+      createdAt: now,
+    })
+  );
+
+  // DSA partner rejects secret-bearing payloads even for dsa.manage
+  await assertFails(
+    setDoc(doc(cooNamedDb, "dsa_partners", "dsa_bad"), {
+      dsaCode: "DSA-BAD",
+      name: "Bad Partner",
+      mobile: "9876543210",
+      branchId: "br_mumbai_west",
+      branchName: "Mumbai West",
+      active: true,
+      tempPassword: "leaked",
+    })
+  );
+
+  // Delegated dsa.manage COO can create and delete DSA partners
+  await assertSucceeds(
+    setDoc(doc(cooNamedDb, "dsa_partners", "dsa_201"), {
+      dsaCode: "DSA-201",
+      name: "Apex FinServe",
+      mobile: "9876543210",
+      branchId: "br_mumbai_west",
+      branchName: "Mumbai West",
+      commissionRatePercent: 1.5,
+      active: true,
+      archived: false,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(deleteDoc(doc(cooNamedDb, "dsa_partners", "dsa_201")));
+  await assertSucceeds(deleteDoc(doc(cooNamedDb, "geo_districts", "dist_jaipur")));
+});
+

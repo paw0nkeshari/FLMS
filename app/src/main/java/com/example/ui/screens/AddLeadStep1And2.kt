@@ -25,8 +25,10 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -56,9 +58,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.firebase.FlmsErrorMapper
 import com.example.data.model.AreaConfig
 import com.example.data.model.BranchConfig
 import com.example.data.model.DsaPartner
+import com.example.data.model.DynamicFieldDefinition
+import com.example.data.model.DynamicFormEvaluator
 import com.example.data.model.GeoCountry
 import com.example.data.model.GeoDistrict
 import com.example.data.model.GeoState
@@ -83,7 +88,9 @@ fun AddLeadStep1Content(
     viewModel: AddLeadViewModel,
     dsaPartners: List<DsaPartner> = emptyList(),
     masterOptions: List<MasterOption> = emptyList(),
-    resolvedUiFields: Map<String, UiFieldRule> = emptyMap()
+    resolvedUiFields: Map<String, UiFieldRule> = emptyMap(),
+    dynamicFields: List<DynamicFieldDefinition> = emptyList(),
+    userRole: String = ""
 ) {
     val semantic = LocalFlmsColors.current
     var showDatePicker by remember { mutableStateOf(false) }
@@ -279,6 +286,14 @@ fun AddLeadStep1Content(
                 )
             }
         }
+
+        DynamicFieldsSection(
+            section = "STEP_1",
+            state = state,
+            dynamicFields = dynamicFields,
+            userRole = userRole,
+            onValueChange = viewModel::updateCustomField
+        )
     }
 
     if (showDatePicker) {
@@ -317,6 +332,8 @@ fun AddLeadStep2Content(
     geoStates: List<GeoState> = emptyList(),
     geoDistricts: List<GeoDistrict> = emptyList(),
     resolvedUiFields: Map<String, UiFieldRule> = emptyMap(),
+    dynamicFields: List<DynamicFieldDefinition> = emptyList(),
+    userRole: String = "",
     onBranchSelected: (BranchConfig) -> Unit,
     viewModel: AddLeadViewModel
 ) {
@@ -333,7 +350,7 @@ fun AddLeadStep2Content(
                 viewModel.updateLocation(gps.latitude, gps.longitude, gps.accuracyMeters, gps.capturedAt)
             }.onFailure { err ->
                 viewModel.setFetchingLocation(false)
-                viewModel.setError(err.localizedMessage ?: "Failed to fetch GPS location")
+                viewModel.setError(FlmsErrorMapper.toUserMessage(err, "Failed to fetch GPS location"))
             }
         }
     }
@@ -669,6 +686,14 @@ fun AddLeadStep2Content(
             }
         }
     }
+
+    DynamicFieldsSection(
+        section = "STEP_2",
+        state = state,
+        dynamicFields = dynamicFields,
+        userRole = userRole,
+        onValueChange = viewModel::updateCustomField
+    )
 }
 
 @Composable
@@ -736,6 +761,193 @@ fun SectionHeader(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DynamicFieldsSection(
+    section: String,
+    state: AddLeadFormState,
+    dynamicFields: List<DynamicFieldDefinition>,
+    userRole: String,
+    onValueChange: (String, String) -> Unit
+) {
+    val semantic = LocalFlmsColors.current
+    val combinedValues = remember(
+        state.customFields,
+        state.customerName,
+        state.mobile,
+        state.entityType,
+        state.productType,
+        state.product,
+        state.scheme,
+        state.branchId,
+        state.area,
+        state.state,
+        state.district
+    ) {
+        buildMap {
+            putAll(state.customFields)
+            put("customerName", state.customerName)
+            put("mobile", state.mobile)
+            put("entityType", state.entityType)
+            put("productType", state.productType)
+            put("product", state.product)
+            put("scheme", state.scheme)
+            put("branchId", state.branchId)
+            put("area", state.area)
+            put("state", state.state)
+            put("district", state.district)
+        }
+    }
+
+    val visibleFields = remember(dynamicFields, section, userRole, combinedValues) {
+        dynamicFields
+            .filter { it.section.equals(section, ignoreCase = true) }
+            .sortedBy { it.order }
+            .filter { DynamicFormEvaluator.isFieldVisible(it, userRole, combinedValues, "ANDROID") }
+    }
+    if (visibleFields.isEmpty()) return
+
+    var datePickerForKey by remember { mutableStateOf<String?>(null) }
+
+    Spacer(modifier = Modifier.height(14.dp))
+    FlmsCard(cornerRadius = 22.dp) {
+        SectionHeader(
+            icon = Icons.Outlined.Tune,
+            iconBg = semantic.infoBg,
+            iconFg = semantic.infoFg,
+            title = "Additional details",
+            subtitle = "Configured by Admin Form Builder"
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        visibleFields.forEachIndexed { idx, def ->
+            val currentVal = state.customFields[def.key] ?: def.defaultValue
+            val label = if (def.required) "${def.label} *" else def.label
+            val fieldType = def.fieldType.uppercase(Locale.US)
+
+            when (fieldType) {
+                "CHECKBOX" -> {
+                    val checked = currentVal.equals("true", ignoreCase = true) || currentVal.equals("yes", ignoreCase = true)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = def.editable) {
+                                onValueChange(def.key, if (checked) "false" else "true")
+                            }
+                            .padding(vertical = 4.dp)
+                            .testTag("dynamic_field_${def.key}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            enabled = def.editable,
+                            onCheckedChange = { onValueChange(def.key, if (it) "true" else "false") }
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                "DROPDOWN", "RADIO" -> {
+                    FlmsDropdownField(
+                        label = label,
+                        selectedValue = currentVal,
+                        placeholder = def.placeholder.ifBlank { "Select" },
+                        options = def.options,
+                        enabled = def.editable && def.options.isNotEmpty(),
+                        onOptionSelected = { onValueChange(def.key, it) },
+                        testTag = "dynamic_field_${def.key}"
+                    )
+                }
+                "DATE" -> {
+                    FlmsLabeledTextField(
+                        label = label,
+                        value = currentVal,
+                        onValueChange = { onValueChange(def.key, it) },
+                        placeholder = def.placeholder.ifBlank { "dd-mm-yyyy" },
+                        enabled = def.editable,
+                        testTag = "dynamic_field_${def.key}",
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { if (def.editable) datePickerForKey = def.key },
+                                enabled = def.editable
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CalendarToday,
+                                    contentDescription = "Pick date",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    )
+                }
+                else -> {
+                    val kbType = when (fieldType) {
+                        "NUMBER" -> KeyboardType.Number
+                        "MOBILE" -> KeyboardType.Phone
+                        "EMAIL" -> KeyboardType.Email
+                        else -> KeyboardType.Text
+                    }
+                    FlmsLabeledTextField(
+                        label = label,
+                        value = currentVal,
+                        onValueChange = { next ->
+                            val clean = when (fieldType) {
+                                "MOBILE" -> next.filter { ch -> ch.isDigit() }.take(10)
+                                "NUMBER" -> next.filter { ch -> ch.isDigit() || ch == '.' || ch == '-' }
+                                else -> next
+                            }
+                            onValueChange(def.key, clean)
+                        },
+                        placeholder = def.placeholder,
+                        enabled = def.editable && fieldType != "READONLY",
+                        singleLine = fieldType != "TEXTAREA",
+                        keyboardOptions = KeyboardOptions(keyboardType = kbType),
+                        testTag = "dynamic_field_${def.key}"
+                    )
+                }
+            }
+
+            if (def.helpText.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = def.helpText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (idx < visibleFields.lastIndex) {
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+
+    datePickerForKey?.let { activeKey ->
+        val pickerState = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { datePickerForKey = null },
+            confirmButton = {
+                TextButton(onClick = {
+                    val millis = pickerState.selectedDateMillis
+                    if (millis != null) {
+                        val formatted = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date(millis))
+                        onValueChange(activeKey, formatted)
+                    }
+                    datePickerForKey = null
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { datePickerForKey = null }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = pickerState)
         }
     }
 }

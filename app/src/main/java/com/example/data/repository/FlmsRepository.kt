@@ -6,8 +6,11 @@ import com.example.R
 import com.example.data.firebase.FlmsAuditLogger
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
+import com.example.data.local.FlmsDatabase
 import com.example.data.local.OfflineLeadDao
 import com.example.data.local.OfflineLeadEntity
+import com.example.data.local.OfflineTaskDao
+import com.example.data.local.OfflineTaskEntity
 import com.example.data.local.PendingFormDao
 import com.example.data.local.PendingFormEntity
 import com.example.data.model.AreaConfig
@@ -19,6 +22,7 @@ import com.example.data.model.DsaPartner
 import com.example.data.model.DsaPayoutStatus
 import com.example.data.model.EmployeeProfile
 import com.example.data.model.FieldTask
+import com.example.data.model.FormSchemaDoc
 import com.example.data.model.GeoCountry
 import com.example.data.model.GeoDistrict
 import com.example.data.model.GeoState
@@ -100,7 +104,9 @@ data class NewLeadDraft(
     val subPurpose: String,
     val loanAmount: Long,
     val kycConsentGiven: Boolean,
-    val documents: List<PendingDocumentDraft>
+    val documents: List<PendingDocumentDraft>,
+    val scheme: String = "",
+    val customFields: Map<String, String> = emptyMap()
 )
 
 sealed interface LeadSaveOutcome {
@@ -139,7 +145,9 @@ data class PendingFormDraft(
     val subPurpose: String,
     val loanAmountInput: String,
     val kycConsentGiven: Boolean,
-    val documents: List<PendingDocumentDraft>
+    val documents: List<PendingDocumentDraft>,
+    val scheme: String = "",
+    val customFields: Map<String, String> = emptyMap()
 )
 
 interface LeadSubmissionGateway {
@@ -162,7 +170,8 @@ class FlmsRepository(
     private val offlineLeadDao: OfflineLeadDao,
     private val connectivityObserver: ConnectivityObserver,
     private val auth: FirebaseAuth = Firebase.auth,
-    private val pendingFormDao: PendingFormDao? = null
+    private val pendingFormDao: PendingFormDao? = null,
+    private val offlineTaskDao: OfflineTaskDao? = null
 ) : LeadSubmissionGateway {
     constructor(
         context: Context,
@@ -175,7 +184,8 @@ class FlmsRepository(
         ),
         offlineLeadDao = offlineLeadDao,
         connectivityObserver = connectivityObserver,
-        pendingFormDao = pendingFormDao
+        pendingFormDao = pendingFormDao,
+        offlineTaskDao = FlmsDatabase.getInstance(context.applicationContext).offlineTaskDao()
     )
 
     private fun requireUserId(): String {
@@ -952,7 +962,9 @@ class FlmsRepository(
                     loanAmountInput = draft.loanAmountInput,
                     kycConsentGiven = draft.kycConsentGiven,
                     serializedDocsJson = docsJson,
-                    updatedAtMillis = System.currentTimeMillis()
+                    updatedAtMillis = System.currentTimeMillis(),
+                    scheme = draft.scheme,
+                    customFieldsJson = serializeCustomFields(draft.customFields)
                 )
             )
             Result.success(pendingId)
@@ -972,6 +984,25 @@ class FlmsRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun serializeCustomFields(fields: Map<String, String>): String {
+        val obj = JSONObject()
+        fields.forEach { (k, v) ->
+            if (k.isNotBlank()) obj.put(k, v)
+        }
+        return obj.toString()
+    }
+
+    private fun deserializeCustomFields(json: String): Map<String, String> {
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return emptyMap()
+        val result = linkedMapOf<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            result[key] = obj.optString(key, "")
+        }
+        return result
     }
 
     private fun serializeDocuments(documents: List<PendingDocumentDraft>): String {
@@ -1081,7 +1112,9 @@ class FlmsRepository(
                 createdAtMillis = System.currentTimeMillis(),
                 syncStatus = "PENDING_SYNC",
                 pendingFormId = draft.pendingFormId,
-                lastSyncError = null
+                lastSyncError = null,
+                scheme = draft.scheme,
+                customFieldsJson = serializeCustomFields(draft.customFields)
             )
         )
         return localId
@@ -1154,6 +1187,7 @@ class FlmsRepository(
             "productType" to draft.productType,
             "productCategory" to draft.productCategory,
             "product" to draft.product,
+            "scheme" to draft.scheme.trim().take(120).takeIf { it.isNotBlank() },
             "productCode" to draft.productCode,
             "purpose" to draft.purpose,
             "subPurpose" to draft.subPurpose,
@@ -1166,6 +1200,7 @@ class FlmsRepository(
             "lastRemark" to "Lead registered with KYC consent",
             "kycConsentGiven" to draft.kycConsentGiven,
             "kycConsentAt" to FieldValue.serverTimestamp(),
+            "customFields" to draft.customFields.filterKeys { it.isNotBlank() }.takeIf { it.isNotEmpty() },
             "syncStatus" to "SYNCED",
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -1289,7 +1324,9 @@ class FlmsRepository(
             subPurpose = subPurpose,
             loanAmount = loanAmount,
             kycConsentGiven = kycConsentGiven,
-            documents = docs
+            documents = docs,
+            scheme = scheme,
+            customFields = deserializeCustomFields(customFieldsJson)
         )
     }
 
@@ -1813,6 +1850,183 @@ class FlmsRepository(
         )
     }
 
+    fun observeOfflineTasks(ownerId: String): Flow<List<OfflineTaskEntity>> =
+        offlineTaskDao?.observeByOwner(ownerId) ?: flow { emit(emptyList()) }
+
+    suspend fun createTaskOrQueueOffline(
+        ownerId: String,
+        ownerName: String,
+        branchId: String,
+        branchName: String,
+        assignedByUid: String,
+        assignedByName: String,
+        title: String,
+        description: String,
+        taskType: TaskType,
+        priority: TaskPriority,
+        dueTimestamp: Timestamp,
+        dueLabel: String,
+        leadId: String = "",
+        leadNumber: String = "",
+        customerName: String = ""
+    ): Result<String> {
+        val dao = offlineTaskDao
+        if (!connectivityObserver.isCurrentlyOnline() && dao != null) {
+            val localId = "offline_task_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            dao.upsert(
+                OfflineTaskEntity(
+                    localId = localId,
+                    ownerId = ownerId,
+                    ownerName = ownerName,
+                    branchId = branchId,
+                    branchName = branchName,
+                    assignedByUid = assignedByUid,
+                    assignedByName = assignedByName,
+                    title = title.trim().take(160),
+                    description = description.trim().take(400),
+                    taskType = taskType.code,
+                    priority = priority.code,
+                    dueAtMillis = dueTimestamp.toDate().time,
+                    dueLabel = dueLabel.take(80),
+                    leadId = leadId,
+                    leadNumber = leadNumber,
+                    customerName = customerName.take(120),
+                    createdAtMillis = System.currentTimeMillis()
+                )
+            )
+            return Result.success(localId)
+        }
+        return createTask(
+            ownerId = ownerId,
+            ownerName = ownerName,
+            branchId = branchId,
+            branchName = branchName,
+            assignedByUid = assignedByUid,
+            assignedByName = assignedByName,
+            title = title,
+            description = description,
+            taskType = taskType,
+            priority = priority,
+            dueTimestamp = dueTimestamp,
+            dueLabel = dueLabel,
+            leadId = leadId,
+            leadNumber = leadNumber,
+            customerName = customerName
+        )
+    }
+
+    suspend fun syncOfflineTasks(ownerId: String): Result<Int> {
+        val dao = offlineTaskDao ?: return Result.success(0)
+        return try {
+            requireUserId()
+            if (!connectivityObserver.isCurrentlyOnline()) {
+                return Result.failure(IllegalStateException("Device is offline."))
+            }
+            val pending = dao.getByOwner(ownerId)
+            var count = 0
+            for (entity in pending) {
+                val res = createTask(
+                    ownerId = entity.ownerId,
+                    ownerName = entity.ownerName,
+                    branchId = entity.branchId,
+                    branchName = entity.branchName,
+                    assignedByUid = entity.assignedByUid,
+                    assignedByName = entity.assignedByName,
+                    title = entity.title,
+                    description = entity.description,
+                    taskType = TaskType.fromCode(entity.taskType),
+                    priority = TaskPriority.fromCode(entity.priority),
+                    dueTimestamp = Timestamp(entity.dueAtMillis / 1000L, 0),
+                    dueLabel = entity.dueLabel,
+                    leadId = entity.leadId,
+                    leadNumber = entity.leadNumber,
+                    customerName = entity.customerName
+                )
+                if (res.isSuccess) {
+                    dao.deleteById(entity.localId)
+                    count++
+                } else {
+                    dao.updateSyncState(entity.localId, "SYNC_FAILED", res.exceptionOrNull()?.localizedMessage ?: "Sync error")
+                }
+            }
+            Result.success(count)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteOfflineTask(localId: String): Result<Unit> {
+        return try {
+            offlineTaskDao?.deleteById(localId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rescheduleOrSnoozeTask(
+        taskId: String,
+        actorName: String,
+        newDueTs: Timestamp,
+        newDueLabel: String,
+        isSnooze: Boolean,
+        reason: String = ""
+    ): Result<Unit> {
+        val path = "tasks/$taskId"
+        return try {
+            val uid = requireUserId()
+            require(taskId.isNotBlank()) { "Task ID is blank" }
+            val updates = mutableMapOf<String, Any>(
+                "dueAt" to newDueTs,
+                "dueLabel" to newDueLabel.take(80),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isSnooze) {
+                updates["snoozedUntil"] = newDueTs
+            } else {
+                updates["snoozedUntil"] = FieldValue.delete()
+            }
+            db.collection("tasks").document(taskId).update(updates).await()
+            val actionTag = if (isSnooze) "SNOOZED" else "RESCHEDULED"
+            val noteText = buildString {
+                append(if (isSnooze) "Snoozed until $newDueLabel" else "Rescheduled to $newDueLabel")
+                if (reason.isNotBlank()) append(" — ${reason.trim()}")
+            }.take(240)
+            runCatching {
+                db.collection("tasks").document(taskId).collection("history").document().set(
+                    mapOf(
+                        "actorId" to uid,
+                        "actorName" to actorName.ifBlank { "Staff" }.take(100),
+                        "action" to actionTag,
+                        "note" to noteText,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            FlmsAuditLogger.recordAuditLog(
+                db = db,
+                userId = uid,
+                actionDescription = "$actionTag task $taskId to $newDueLabel",
+                actorName = actorName.ifBlank { "Staff" },
+                portal = "ANDROID",
+                category = "TASK",
+                action = "TASK_$actionTag",
+                targetType = "TASK",
+                targetId = taskId
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     fun observeUiFieldConfigs(): Flow<Map<String, UiFieldConfigDoc>> = flow {
         if (auth.currentUser == null) {
             emit(emptyMap())
@@ -1831,6 +2045,25 @@ class FlmsRepository(
                 .catch { error ->
                     unwrapAndLog(error, OperationType.LIST, "ui_field_configs", auth.currentUser?.uid)
                     emit(emptyMap())
+                }
+        )
+    }
+
+    fun observeFormSchema(): Flow<FormSchemaDoc?> = flow {
+        if (auth.currentUser == null) {
+            emit(null)
+            return@flow
+        }
+        emitAll(
+            db.collection("ui_field_configs").document("FORM_SCHEMA")
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(FormSchemaDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    unwrapAndLog(error, OperationType.GET, "ui_field_configs/FORM_SCHEMA", auth.currentUser?.uid)
+                    emit(null)
                 }
         )
     }

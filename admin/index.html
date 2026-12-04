@@ -6,7 +6,7 @@
   <title>FLMS Admin Control Panel</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../shared/flms-theme.css" />
   <script>
     (function (l) {
@@ -21,48 +21,69 @@
 </head>
 <body>
 
-  <!-- ENTERPRISE ADMIN LOGIN VIEW (Login ID + Password Only) -->
-  <section id="loginShell" class="login-shell">
-    <div class="login-card">
-      <div class="login-brand">
-        <div class="brand-mark">FLMS</div>
+  <!-- ENTERPRISE ADMIN LOGIN VIEW -->
+  <section id="loginShell" class="login-shell admin-theme">
+    <div class="login-split">
+      <div class="login-hero">
         <div>
-          <h1 style="font-size:20px;font-weight:800;color:var(--brand-purple-dark);">FLMS Admin Control Panel</h1>
-          <p style="font-size:12.5px;color:var(--text-muted);">Enterprise Governance · RBAC · Operations</p>
+          <div class="login-hero-badge">FLMS GOVERNANCE CONSOLE</div>
+          <h2 class="login-hero-title">Enterprise Admin Control Panel</h2>
+          <p class="login-hero-copy">
+            Centralized governance for branch territories, DSA channel partners, role permissions, KYC compliance, and real-time operational oversight.
+          </p>
+          <ul class="login-feature-list">
+            <li><span class="login-feature-dot">&#10003;</span><span>Role-based access matrix &amp; field-level governance</span></li>
+            <li><span class="login-feature-dot">&#10003;</span><span>Geographic master hierarchy &amp; PIN serviceability</span></li>
+            <li><span class="login-feature-dot">&#10003;</span><span>Workstation-verified employee onboarding &amp; audits</span></li>
+            <li><span class="login-feature-dot">&#10003;</span><span>Dedicated DSA partner directory &amp; lead attribution</span></li>
+          </ul>
+        </div>
+        <div class="login-hero-footer">
+          Restricted Executive &amp; Administrator Access
         </div>
       </div>
 
-      <form id="adminPasswordLoginForm" style="display:flex;flex-direction:column;gap:12px;">
-        <div>
-          <label class="field-label" for="adminLoginIdentifier">FLMS Login ID *</label>
-          <input id="adminLoginIdentifier" class="input" type="text" autocomplete="username" placeholder="e.g., pawan.admin" required />
-        </div>
-        <div>
-          <label class="field-label" for="adminLoginPassword">Password *</label>
-          <div class="password-wrap">
-            <input id="adminLoginPassword" class="input" type="password" autocomplete="current-password" placeholder="Enter your password" required />
-            <button id="btnToggleAdminPw" type="button" class="password-toggle-btn">Show</button>
+      <div class="login-card">
+        <div class="login-brand">
+          <div class="brand-mark">FLMS</div>
+          <div>
+            <h1 style="font-size:20px;font-weight:800;color:var(--brand-purple-dark);">Admin Sign In</h1>
+            <p style="font-size:12.5px;color:var(--text-muted);">Enterprise Governance · RBAC · Operations</p>
           </div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <button id="btnForgotAdminPw" type="button" style="background:none;border:none;color:var(--brand-purple);font:inherit;font-size:12px;font-weight:700;cursor:pointer;">Forgot Password?</button>
-          <span style="font-size:11px;color:var(--text-muted);">5-min auto sign-out</span>
+
+        <form id="adminPasswordLoginForm" style="display:flex;flex-direction:column;gap:14px;">
+          <div>
+            <label class="field-label" for="adminLoginIdentifier">Administrator Login ID *</label>
+            <input id="adminLoginIdentifier" class="input" type="text" autocomplete="username" placeholder="e.g., pawan.admin" required />
+          </div>
+          <div>
+            <label class="field-label" for="adminLoginPassword">Password *</label>
+            <div class="password-wrap">
+              <input id="adminLoginPassword" class="input" type="password" autocomplete="current-password" placeholder="Enter your password" required />
+              <button id="btnToggleAdminPw" type="button" class="password-toggle-btn">Show</button>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <button id="btnForgotAdminPw" type="button" style="background:none;border:none;color:var(--brand-purple);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;min-height:36px;">Forgot Password?</button>
+            <span style="font-size:11.5px;color:var(--text-muted);">5-min auto sign-out</span>
+          </div>
+          <button id="btnAdminPasswordSignIn" type="submit" class="btn btn-primary login-submit-btn">
+            Sign In to Control Panel
+          </button>
+        </form>
+
+        <div class="info-banner" style="margin-top:16px;font-size:12px;">
+          Restricted to authorized Admin, CEO, COO, BM, and CPA operators. Temporary credentials require immediate rotation upon login.
         </div>
-        <button id="btnAdminPasswordSignIn" type="submit" class="btn btn-primary" style="width:100%;height:44px;font-size:14px;">
-          Sign In
-        </button>
-      </form>
 
-      <div class="info-banner" style="margin-top:14px;font-size:12px;">
-        Admin-provisioned Login ID &amp; Password authentication only. First-time temporary passwords must be changed immediately on sign-in.
+        <div class="login-card-footer">
+          <span>Executive Operations Console</span>
+          <a href="../" style="color:var(--brand-purple);font-weight:700;text-decoration:none;">Staff Web App &rarr;</a>
+        </div>
+        <div id="authInfo" class="info-banner hidden"></div>
+        <div id="authError" class="error-banner hidden"></div>
       </div>
-
-      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-muted);">
-        <span>Shared DB: <code>ai-studio-android-flms...</code></span>
-        <a href="../" style="color:var(--brand-purple);font-weight:700;text-decoration:none;">Staff Web App &rarr;</a>
-      </div>
-      <div id="authInfo" class="info-banner hidden"></div>
-      <div id="authError" class="error-banner hidden"></div>
     </div>
   </section>
 
@@ -101,12 +122,16 @@
           <span class="nav-item-inner"><span class="nav-icon">&#9906;</span><span class="nav-label">5. Geographic Management</span></span>
         </button>
 
-        <div class="nav-section-label">6–9. Lending &amp; Operations</div>
+        <div class="nav-section-label">6–10. Lending &amp; Operations</div>
         <button class="nav-item" data-section="products" data-perm="products.manage">
           <span class="nav-item-inner"><span class="nav-icon">&#9670;</span><span class="nav-label">6. Product Management</span></span>
         </button>
+        <button class="nav-item" data-section="dsa" data-perm="dsa.manage">
+          <span class="nav-item-inner"><span class="nav-icon">&#9737;</span><span class="nav-label">7. DSA Partners</span></span>
+          <span id="navDsaCount" class="nav-count">0</span>
+        </button>
         <button class="nav-item" data-section="leads" data-perm="leads.view">
-          <span class="nav-item-inner"><span class="nav-icon">&#9733;</span><span class="nav-label">7. Lead Administration</span></span>
+          <span class="nav-item-inner"><span class="nav-icon">&#9733;</span><span class="nav-label">8. Lead Administration</span></span>
           <span id="navLeadsCount" class="nav-count">0</span>
         </button>
         <button class="nav-item" data-section="kyc" data-perm="kyc.review">
@@ -145,6 +170,7 @@
         </div>
         <div class="topbar-right">
           <input id="globalAdminSearch" class="topbar-search" placeholder="Global search (leads, staff, branch, tasks)..." />
+          <button id="btnThemeToggle" type="button" class="btn btn-outline btn-sm" title="Toggle Light/Dark Theme">Theme</button>
           <span id="connStatusPill" class="status-pill">Live Sync</span>
           <span id="sessionCountdownPill" class="status-pill" title="5-minute inactivity auto sign-out timer">Idle: 5:00</span>
           <button id="btnAdminAlerts" type="button" class="btn btn-outline btn-sm">Alerts (<span id="adminAlertsCount">0</span>)</button>

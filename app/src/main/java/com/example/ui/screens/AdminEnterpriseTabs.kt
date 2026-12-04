@@ -322,11 +322,14 @@ fun LazyListScope.adminAccessGovernanceSection(
     resetRequests: List<PasswordResetRequest>,
     permissionCatalog: Map<String, PermissionCatalogEntry>,
     uiFieldConfigs: Map<String, UiFieldConfigDoc>,
+    formSchemaFieldsCount: Int = 0,
     onOpenProvisionDialog: () -> Unit,
     onResolveReset: (PasswordResetRequest, String) -> Unit,
     onToggleFeatureKillSwitch: (String, Boolean) -> Unit,
     onToggleRolePermission: (String, String, Boolean) -> Unit,
-    onOpenUiFieldEditor: () -> Unit
+    onOpenUiFieldEditor: () -> Unit,
+    onOpenPermissionMatrix: () -> Unit = {},
+    onOpenFormBuilder: () -> Unit = {}
 ) {
     if (effectivePermissions.canManageEmployees) {
         item {
@@ -339,7 +342,7 @@ fun LazyListScope.adminAccessGovernanceSection(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Employee Account Provisioning", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "Provision employee accounts with Google ADC credentials via the Local Admin CLI.",
+                            text = "Provision employee accounts from an authorized Admin workstation via the Web Admin Control Panel.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -350,7 +353,7 @@ fun LazyListScope.adminAccessGovernanceSection(
                     ) {
                         Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("CLI Guide")
+                        Text("Setup Guide")
                     }
                 }
             }
@@ -402,15 +405,57 @@ fun LazyListScope.adminAccessGovernanceSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Outlined.Rule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("Dynamic Form Builder ($formSchemaFieldsCount fields)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Add, reorder & validate dynamic lead/KYC fields across Android & Web", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    TextButton(
+                        onClick = onOpenFormBuilder,
+                        modifier = Modifier.testTag("admin_open_form_builder_button")
+                    ) { Text("Builder") }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Outlined.Rule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text("UI Field Rules (${uiFieldConfigs.size} targets)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("${UiFieldCatalog.items.size} lead/KYC fields configurable per role", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${UiFieldCatalog.items.size} core lead/KYC fields configurable per role", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     TextButton(onClick = onOpenUiFieldEditor) { Text("Edit Rules") }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Outlined.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("Role Permission Matrix", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Configure per-role ALLOW/DENY for RM, LO, BM, CPA, COO, CEO", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    TextButton(
+                        onClick = onOpenPermissionMatrix,
+                        modifier = Modifier.testTag("admin_open_permission_matrix_button")
+                    ) { Text("Matrix") }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))

@@ -61,8 +61,12 @@ import com.example.ui.components.FlmsHeaderContainer
 import com.example.ui.components.FlmsProfileAvatar
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.FlmsApricot
+import com.example.ui.theme.FlmsNumericStyle
 import com.example.ui.theme.LocalFlmsColors
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun HomeDashboardScreen(
@@ -75,11 +79,15 @@ fun HomeDashboardScreen(
     isSyncing: Boolean,
     alertsUnreadCount: Int = 0,
     siteVisitsCount: Int = 0,
+    lastSyncMillis: Long = 0L,
+    offlineTasksCount: Int = 0,
     onRetrySync: () -> Unit,
     onResumePendingForm: (PendingFormEntity) -> Unit,
     onOpenPipeline: () -> Unit,
     onOpenCalculators: () -> Unit,
     onOpenLeadDetails: (String) -> Unit,
+    onOpenLeads: () -> Unit = {},
+    onOpenTasks: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
     onOpenAlerts: () -> Unit = {},
     onOpenDisbursements: () -> Unit = {},
@@ -88,6 +96,7 @@ fun HomeDashboardScreen(
     onOpenOutbox: () -> Unit = {}
 ) {
     val semantic = LocalFlmsColors.current
+    val totalOutboxCount = offlineLeads.size + offlineTasksCount
     val profile = (profileState as? UiState.Success)?.data
     val leads = (leadsState as? UiState.Success)?.data.orEmpty()
 
@@ -269,9 +278,8 @@ fun HomeDashboardScreen(
                             )
                             Text(
                                 text = "$targetPercent%",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = semantic.onHeader,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.titleLarge.merge(FlmsNumericStyle),
+                                color = semantic.onHeader
                             )
                         }
                         Spacer(modifier = Modifier.height(10.dp))
@@ -335,6 +343,7 @@ fun HomeDashboardScreen(
                         badgeFg = semantic.successFg,
                         value = leads.size.toString(),
                         label = "Total leads",
+                        onClick = onOpenLeads,
                         modifier = Modifier.weight(1f),
                         testTag = "kpi_total_leads"
                     )
@@ -347,6 +356,7 @@ fun HomeDashboardScreen(
                         badgeFg = semantic.dangerFg,
                         value = followUpLeads.size.toString(),
                         label = "Follow-ups",
+                        onClick = onOpenTasks,
                         modifier = Modifier.weight(1f),
                         testTag = "kpi_follow_ups"
                     )
@@ -365,6 +375,7 @@ fun HomeDashboardScreen(
                         badgeFg = Color.Transparent,
                         value = pendingLeadsCount.toString(),
                         label = "Pending leads",
+                        onClick = onOpenLeads,
                         modifier = Modifier.weight(1f),
                         testTag = "kpi_docs_pending"
                     )
@@ -377,6 +388,7 @@ fun HomeDashboardScreen(
                         badgeFg = Color.Transparent,
                         value = approvedCount.toString(),
                         label = "Approved",
+                        onClick = onOpenLeads,
                         modifier = Modifier.weight(1f),
                         testTag = "kpi_approved"
                     )
@@ -385,7 +397,7 @@ fun HomeDashboardScreen(
         }
 
         // Offline sync banner matching Page 2 -> opens Pending Outbox or retries immediately
-        if (offlineLeads.isNotEmpty()) {
+        if (totalOutboxCount > 0) {
             item {
                 Surface(
                     modifier = Modifier
@@ -407,7 +419,7 @@ fun HomeDashboardScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${offlineLeads.size} offline lead${if (offlineLeads.size == 1) "" else "s"} waiting to sync",
+                                text = "$totalOutboxCount offline item${if (totalOutboxCount == 1) "" else "s"} waiting to sync",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = semantic.warningFg
                             )
@@ -531,7 +543,7 @@ fun HomeDashboardScreen(
             }
         }
 
-        // Quick navigation actions to Pipeline, Calculators, Disbursements, Attendance & Admin Portal
+        // Quick navigation actions to Pipeline, Calculators, Disbursements, Site Visits & Admin Portal
         item {
             Column(
                 modifier = Modifier
@@ -710,7 +722,12 @@ fun HomeDashboardScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Review local Room leads & sync to Firestore",
+                                    text = if (lastSyncMillis > 0L) {
+                                        val syncedLabel = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(lastSyncMillis))
+                                        "Last synced: $syncedLabel"
+                                    } else {
+                                        "Review local Room queue & sync to cloud"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -720,9 +737,9 @@ fun HomeDashboardScreen(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         StatusPill(
-                            text = if (offlineLeads.isEmpty()) "Synced" else "${offlineLeads.size} queued",
-                            bg = if (offlineLeads.isEmpty()) semantic.successBg else semantic.warningBg,
-                            fg = if (offlineLeads.isEmpty()) semantic.successFg else semantic.warningFg
+                            text = if (totalOutboxCount == 0) "Synced" else "$totalOutboxCount queued",
+                            bg = if (totalOutboxCount == 0) semantic.successBg else semantic.warningBg,
+                            fg = if (totalOutboxCount == 0) semantic.successFg else semantic.warningFg
                         )
                     }
                 }
@@ -872,9 +889,11 @@ private fun KpiStatCard(
     value: String,
     label: String,
     testTag: String,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     FlmsCard(
+        onClick = onClick,
         modifier = modifier.testTag(testTag),
         cornerRadius = 20.dp
     ) {
@@ -904,7 +923,7 @@ private fun KpiStatCard(
         Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.displaySmall,
+            style = MaterialTheme.typography.displaySmall.merge(FlmsNumericStyle),
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(2.dp))

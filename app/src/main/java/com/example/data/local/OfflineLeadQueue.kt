@@ -51,7 +51,9 @@ data class OfflineLeadEntity(
     val createdAtMillis: Long,
     val syncStatus: String = "PENDING_SYNC",
     val pendingFormId: String? = null,
-    val lastSyncError: String? = null
+    val lastSyncError: String? = null,
+    val scheme: String = "",
+    val customFieldsJson: String = "{}"
 )
 
 @Entity(tableName = "pending_forms")
@@ -90,7 +92,32 @@ data class PendingFormEntity(
     val serializedDocsJson: String,
     val updatedAtMillis: Long,
     val formStatus: String = "PENDING",
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val scheme: String = "",
+    val customFieldsJson: String = "{}"
+)
+
+@Entity(tableName = "offline_tasks")
+data class OfflineTaskEntity(
+    @PrimaryKey val localId: String,
+    val ownerId: String,
+    val ownerName: String,
+    val branchId: String,
+    val branchName: String,
+    val assignedByUid: String,
+    val assignedByName: String,
+    val title: String,
+    val description: String,
+    val taskType: String,
+    val priority: String,
+    val dueAtMillis: Long,
+    val dueLabel: String,
+    val leadId: String,
+    val leadNumber: String,
+    val customerName: String,
+    val createdAtMillis: Long,
+    val syncStatus: String = "PENDING_SYNC",
+    val lastSyncError: String? = null
 )
 
 @Dao
@@ -132,14 +159,33 @@ interface PendingFormDao {
     suspend fun deleteById(pendingId: String)
 }
 
+@Dao
+interface OfflineTaskDao {
+    @Query("SELECT * FROM offline_tasks WHERE ownerId = :ownerId ORDER BY createdAtMillis DESC")
+    fun observeByOwner(ownerId: String): Flow<List<OfflineTaskEntity>>
+
+    @Query("SELECT * FROM offline_tasks WHERE ownerId = :ownerId ORDER BY createdAtMillis ASC")
+    suspend fun getByOwner(ownerId: String): List<OfflineTaskEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: OfflineTaskEntity)
+
+    @Query("UPDATE offline_tasks SET syncStatus = :syncStatus, lastSyncError = :error WHERE localId = :localId")
+    suspend fun updateSyncState(localId: String, syncStatus: String, error: String?)
+
+    @Query("DELETE FROM offline_tasks WHERE localId = :localId")
+    suspend fun deleteById(localId: String)
+}
+
 @Database(
-    entities = [OfflineLeadEntity::class, PendingFormEntity::class],
-    version = 3,
+    entities = [OfflineLeadEntity::class, PendingFormEntity::class, OfflineTaskEntity::class],
+    version = 4,
     exportSchema = false
 )
 abstract class FlmsDatabase : RoomDatabase() {
     abstract fun offlineLeadDao(): OfflineLeadDao
     abstract fun pendingFormDao(): PendingFormDao
+    abstract fun offlineTaskDao(): OfflineTaskDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -196,6 +242,40 @@ abstract class FlmsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE offline_leads ADD COLUMN scheme TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE offline_leads ADD COLUMN customFieldsJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE pending_forms ADD COLUMN scheme TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE pending_forms ADD COLUMN customFieldsJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS offline_tasks (
+                        localId TEXT NOT NULL PRIMARY KEY,
+                        ownerId TEXT NOT NULL,
+                        ownerName TEXT NOT NULL,
+                        branchId TEXT NOT NULL,
+                        branchName TEXT NOT NULL,
+                        assignedByUid TEXT NOT NULL,
+                        assignedByName TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        taskType TEXT NOT NULL,
+                        priority TEXT NOT NULL,
+                        dueAtMillis INTEGER NOT NULL,
+                        dueLabel TEXT NOT NULL,
+                        leadId TEXT NOT NULL,
+                        leadNumber TEXT NOT NULL,
+                        customerName TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL,
+                        syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC',
+                        lastSyncError TEXT
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: FlmsDatabase? = null
 
@@ -206,7 +286,7 @@ abstract class FlmsDatabase : RoomDatabase() {
                     FlmsDatabase::class.java,
                     "flms_offline_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

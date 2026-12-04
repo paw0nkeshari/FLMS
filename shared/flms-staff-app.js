@@ -75,6 +75,18 @@ const persistenceReady = enableIndexedDbPersistence(db)
 
 const $ = (id) => document.getElementById(id);
 
+const savedTheme = localStorage.getItem("flms_theme") || "light";
+if (savedTheme === "dark") document.documentElement.setAttribute("data-theme", "dark");
+document.addEventListener("DOMContentLoaded", () => {
+  $("btnThemeToggle")?.addEventListener("click", () => {
+    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+    const next = isDark ? "light" : "dark";
+    if (next === "dark") document.documentElement.setAttribute("data-theme", "dark");
+    else document.documentElement.removeAttribute("data-theme");
+    localStorage.setItem("flms_theme", next);
+  });
+});
+
 const toast = (msg) => {
   const el = $("toast");
   if (!el) return;
@@ -426,7 +438,7 @@ $("staffPasswordLoginForm")?.addEventListener("submit", async (e) => {
       password: $("staffLoginPassword").value
     });
   } catch (err) {
-    $("authError").textContent = err.message || "Sign-in failed.";
+    $("authError").textContent = formatFirebaseError(err, "Invalid Login ID or password.");
     $("authError")?.classList.remove("hidden");
   } finally {
     btn.disabled = false;

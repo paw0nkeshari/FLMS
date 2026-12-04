@@ -11,6 +11,7 @@ import com.example.data.model.AuditLogEntry
 import com.example.data.model.AuthEventEntry
 import com.example.data.model.DocType
 import com.example.data.model.DocVerificationStatus
+import com.example.data.model.DynamicFieldDefinition
 import com.example.data.model.EmployeeProfile
 import com.example.data.model.FieldTask
 import com.example.data.model.Lead
@@ -18,6 +19,7 @@ import com.example.data.model.LeadDocumentMeta
 import com.example.data.model.LeadHistoryEntry
 import com.example.data.model.LeadMigrationPreview
 import com.example.data.model.LeadStatus
+import com.example.data.model.MasterDataValidator
 import com.example.data.model.MasterOption
 import com.example.data.model.MediaRetentionPolicyHelper
 import com.example.data.model.PasswordResetRequest
@@ -929,19 +931,40 @@ class FlmsAdminRepository(
     }
 
     suspend fun upsertGeoCountry(countryId: String?, name: String, code: String, active: Boolean = true): Result<Unit> {
-        val docId = countryId?.takeIf { it.isNotBlank() } ?: "country_${code.trim().lowercase(Locale.US)}"
+        val cleanName = name.trim().take(100)
+        val cleanCode = code.trim().uppercase(Locale.US).take(16)
+        MasterDataValidator.validateGeoCountry(cleanName, cleanCode)?.let {
+            return Result.failure(IllegalArgumentException(it))
+        }
+        val docId = countryId?.takeIf { it.isNotBlank() } ?: "country_${cleanCode.lowercase(Locale.US)}"
         return try {
             requireUserId()
             val ref = db.collection("geo_countries").document(docId)
+            val existingSnap = ref.get().await()
+            if (countryId.isNullOrBlank()) {
+                val dup = db.collection("geo_countries")
+                    .whereEqualTo("code", cleanCode)
+                    .limit(5)
+                    .get()
+                    .await()
+                    .documents
+                    .any { it.getBoolean("archived") != true && it.id != docId }
+                if (existingSnap.exists() && existingSnap.getBoolean("archived") != true || dup) {
+                    return Result.failure(IllegalArgumentException("Country code '$cleanCode' already exists."))
+                }
+            }
             val fields = mapOf(
-                "name" to name.trim().take(100),
-                "code" to code.trim().uppercase(Locale.US).take(16),
+                "name" to cleanName,
+                "code" to cleanCode,
                 "active" to active,
                 "archived" to false,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (ref.get().await().exists()) ref.update(fields).await()
+            if (existingSnap.exists()) ref.update(fields).await()
             else ref.set(fields + ("createdAt" to FieldValue.serverTimestamp())).await()
+            runCatching {
+                writeAuditLog("Admin", "GEO_COUNTRY", docId, "UPSERT", "Saved country $cleanName ($cleanCode)")
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -952,20 +975,38 @@ class FlmsAdminRepository(
     }
 
     suspend fun upsertGeoState(stateId: String?, countryId: String, name: String, code: String, active: Boolean = true): Result<Unit> {
-        val docId = stateId?.takeIf { it.isNotBlank() } ?: "state_${name.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "_").take(28)}"
+        val cleanCountryId = countryId.trim().ifBlank { "country_in" }.take(80)
+        val cleanName = name.trim().take(100)
+        val cleanCode = code.trim().uppercase(Locale.US).take(20)
+        MasterDataValidator.validateGeoState(cleanCountryId, cleanName, cleanCode)?.let {
+            return Result.failure(IllegalArgumentException(it))
+        }
+        val slug = MasterDataValidator.normalizeSlug(cleanName).ifBlank { "state" }.take(28)
+        val docId = stateId?.takeIf { it.isNotBlank() } ?: "state_$slug"
         return try {
             requireUserId()
+            val countrySnap = db.collection("geo_countries").document(cleanCountryId).get().await()
+            if (!countrySnap.exists() || countrySnap.getBoolean("archived") == true || countrySnap.getBoolean("active") == false) {
+                return Result.failure(IllegalArgumentException("Selected parent Country is inactive or does not exist."))
+            }
             val ref = db.collection("geo_states").document(docId)
+            val existingSnap = ref.get().await()
+            if (stateId.isNullOrBlank() && existingSnap.exists() && existingSnap.getBoolean("archived") != true) {
+                return Result.failure(IllegalArgumentException("State '$cleanName' already exists."))
+            }
             val fields = mapOf(
-                "countryId" to countryId.ifBlank { "country_in" },
-                "name" to name.trim().take(100),
-                "code" to code.trim().uppercase(Locale.US).take(20),
+                "countryId" to cleanCountryId,
+                "name" to cleanName,
+                "code" to cleanCode,
                 "active" to active,
                 "archived" to false,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (ref.get().await().exists()) ref.update(fields).await()
+            if (existingSnap.exists()) ref.update(fields).await()
             else ref.set(fields + ("createdAt" to FieldValue.serverTimestamp())).await()
+            runCatching {
+                writeAuditLog("Admin", "GEO_STATE", docId, "UPSERT", "Saved state $cleanName ($cleanCode)")
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -976,20 +1017,38 @@ class FlmsAdminRepository(
     }
 
     suspend fun upsertGeoDistrict(districtId: String?, stateId: String, stateName: String, name: String, active: Boolean = true): Result<Unit> {
-        val docId = districtId?.takeIf { it.isNotBlank() } ?: "dist_${stateId}_${name.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "_").take(24)}"
+        val cleanStateId = stateId.trim().take(80)
+        val cleanName = name.trim().take(100)
+        MasterDataValidator.validateGeoDistrict(cleanStateId, cleanName)?.let {
+            return Result.failure(IllegalArgumentException(it))
+        }
+        val slug = MasterDataValidator.normalizeSlug(cleanName).ifBlank { "dist" }.take(24)
+        val docId = districtId?.takeIf { it.isNotBlank() } ?: "dist_${cleanStateId}_$slug"
         return try {
             requireUserId()
+            val stateSnap = db.collection("geo_states").document(cleanStateId).get().await()
+            if (!stateSnap.exists() || stateSnap.getBoolean("archived") == true || stateSnap.getBoolean("active") == false) {
+                return Result.failure(IllegalArgumentException("Selected parent State is inactive or does not exist."))
+            }
+            val resolvedStateName = stateSnap.getString("name")?.takeIf { it.isNotBlank() } ?: stateName.trim()
             val ref = db.collection("geo_districts").document(docId)
+            val existingSnap = ref.get().await()
+            if (districtId.isNullOrBlank() && existingSnap.exists() && existingSnap.getBoolean("archived") != true) {
+                return Result.failure(IllegalArgumentException("District '$cleanName' already exists under $resolvedStateName."))
+            }
             val fields = mapOf(
-                "stateId" to stateId,
-                "stateName" to stateName.trim().take(100),
-                "name" to name.trim().take(100),
+                "stateId" to cleanStateId,
+                "stateName" to resolvedStateName.take(100),
+                "name" to cleanName,
                 "active" to active,
                 "archived" to false,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (ref.get().await().exists()) ref.update(fields).await()
+            if (existingSnap.exists()) ref.update(fields).await()
             else ref.set(fields + ("createdAt" to FieldValue.serverTimestamp())).await()
+            runCatching {
+                writeAuditLog("Admin", "GEO_DISTRICT", docId, "UPSERT", "Saved district $cleanName in $resolvedStateName")
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1068,6 +1127,67 @@ class FlmsAdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "ui_field_configs/$docId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertFormSchema(
+        fields: List<DynamicFieldDefinition>,
+        schemaVersion: Int,
+        actorName: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val serializedFields = fields.mapIndexed { index, f ->
+                mapOf(
+                    "key" to f.key.trim(),
+                    "label" to f.label.trim(),
+                    "fieldType" to f.fieldType.trim().uppercase(Locale.US),
+                    "section" to f.section.trim().uppercase(Locale.US),
+                    "order" to (if (f.order > 0) f.order else (index + 1) * 10),
+                    "visible" to f.visible,
+                    "required" to f.required,
+                    "editable" to f.editable,
+                    "placeholder" to f.placeholder,
+                    "helpText" to f.helpText,
+                    "defaultValue" to f.defaultValue,
+                    "minLength" to f.minLength,
+                    "maxLength" to f.maxLength,
+                    "minNumber" to f.minNumber,
+                    "maxNumber" to f.maxNumber,
+                    "regexPattern" to f.regexPattern,
+                    "options" to f.options,
+                    "dependsOnField" to f.dependsOnField,
+                    "equalsValue" to f.equalsValue,
+                    "androidVisible" to f.androidVisible,
+                    "webVisible" to f.webVisible,
+                    "applicableRoles" to f.applicableRoles,
+                    "active" to f.active
+                )
+            }
+            db.collection("ui_field_configs").document("FORM_SCHEMA").set(
+                mapOf(
+                    "targetType" to "SCHEMA",
+                    "targetId" to "FORM_SCHEMA",
+                    "schemaVersion" to schemaVersion,
+                    "fields" to serializedFields,
+                    "updatedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
+            writeAuditLog(
+                actorName = actorName,
+                targetType = "FORM_SCHEMA",
+                targetId = "FORM_SCHEMA",
+                action = "FORM_SCHEMA_UPDATED",
+                reason = "Updated dynamic form schema v$schemaVersion (${fields.size} fields)"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "ui_field_configs/FORM_SCHEMA")
             Result.failure(e)
         }
     }
@@ -1230,33 +1350,33 @@ class FlmsAdminRepository(
         state: String,
         active: Boolean = true
     ): Result<Unit> {
+        val cleanName = name.trim().take(120)
+        val cleanCode = code.trim().uppercase(Locale.US).take(24)
+        val cleanCity = city.trim().take(80)
+        val cleanState = state.trim().take(80)
+        MasterDataValidator.validateBranch(cleanName, cleanCode, cleanCity, cleanState)?.let {
+            return Result.failure(IllegalArgumentException(it))
+        }
+        val slug = MasterDataValidator.normalizeSlug(cleanCode).ifBlank { "branch" }.take(24)
         val docId = branchId?.takeIf { it.isNotBlank() }
-            ?: "br_${code.lowercase().replace(Regex("[^a-z0-9]"), "_").take(24)}_${UUID.randomUUID().toString().take(4)}"
+            ?: "br_${slug}_${UUID.randomUUID().toString().take(4)}"
         return try {
             requireUserId()
             val ref = db.collection("branches").document(docId)
             val exists = ref.get().await().exists()
+            val fields = mapOf(
+                "name" to cleanName,
+                "code" to cleanCode,
+                "city" to cleanCity,
+                "state" to cleanState,
+                "active" to active,
+                "archived" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
             if (exists) {
-                ref.update(
-                    mapOf(
-                        "name" to name.trim().take(100),
-                        "code" to code.trim().uppercase().take(32),
-                        "city" to city.trim().take(80),
-                        "state" to state.trim().take(80),
-                        "active" to active
-                    )
-                ).await()
+                ref.update(fields).await()
             } else {
-                ref.set(
-                    mapOf(
-                        "name" to name.trim().take(100),
-                        "code" to code.trim().uppercase().take(32),
-                        "city" to city.trim().take(80),
-                        "state" to state.trim().take(80),
-                        "active" to active,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                ref.set(fields + ("createdAt" to FieldValue.serverTimestamp())).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1274,6 +1394,11 @@ class FlmsAdminRepository(
         pinCode: String,
         active: Boolean = true
     ): Result<Unit> {
+        val cleanName = name.trim().take(100)
+        val cleanPin = pinCode.filter { it.isDigit() }.take(12)
+        if (branchId.isBlank()) return Result.failure(IllegalArgumentException("Select an active branch."))
+        if (cleanName.length < 2) return Result.failure(IllegalArgumentException("Area name must be at least 2 characters."))
+        if (cleanPin.length < 4) return Result.failure(IllegalArgumentException("PIN code must be at least 4 digits."))
         val docId = areaId?.takeIf { it.isNotBlank() }
             ?: "${branchId}_area_${UUID.randomUUID().toString().replace("-", "").take(8)}"
         return try {
@@ -1283,19 +1408,23 @@ class FlmsAdminRepository(
             if (exists) {
                 ref.update(
                     mapOf(
-                        "name" to name.trim().take(100),
-                        "pinCode" to pinCode.filter { it.isDigit() }.take(12),
-                        "active" to active
+                        "name" to cleanName,
+                        "pinCode" to cleanPin,
+                        "active" to active,
+                        "archived" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
             } else {
                 ref.set(
                     mapOf(
                         "branchId" to branchId,
-                        "name" to name.trim().take(100),
-                        "pinCode" to pinCode.filter { it.isDigit() }.take(12),
+                        "name" to cleanName,
+                        "pinCode" to cleanPin,
                         "active" to active,
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "archived" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
             }
@@ -1316,22 +1445,46 @@ class FlmsAdminRepository(
         productCode: String,
         purpose: String,
         subPurpose: String,
-        active: Boolean = true
+        active: Boolean = true,
+        scheme: String = "",
+        minLoanAmount: Long = 10_000L,
+        maxLoanAmount: Long = 500_000_000L,
+        minInterestRate: Double = 6.0,
+        maxInterestRate: Double = 36.0,
+        minTenureMonths: Int = 6,
+        maxTenureMonths: Int = 360,
+        displayOrder: Int = 0,
+        applicableRoles: List<String> = emptyList(),
+        applicableBranches: List<String> = emptyList()
     ): Result<Unit> {
         val docId = itemId?.takeIf { it.isNotBlank() }
-            ?: "cat_${productCode.lowercase().take(6)}_${UUID.randomUUID().toString().replace("-", "").take(6)}"
+            ?: "cat_${productCode.lowercase(Locale.US).take(6)}_${UUID.randomUUID().toString().replace("-", "").take(6)}"
         return try {
             requireUserId()
             val ref = db.collection("loan_catalog").document(docId)
             val exists = ref.get().await().exists()
+            val safeMinAmt = minLoanAmount.coerceIn(10_000L, 500_000_000L)
+            val safeMaxAmt = maxLoanAmount.coerceIn(safeMinAmt, 500_000_000L)
             val fields = mapOf(
                 "productType" to productType.trim().take(80),
                 "productCategory" to productCategory.trim().take(80),
                 "product" to product.trim().take(100),
-                "productCode" to productCode.trim().uppercase().take(16),
+                "scheme" to scheme.trim().take(120),
+                "productCode" to productCode.trim().uppercase(Locale.US).take(16),
                 "purpose" to purpose.trim().take(100),
                 "subPurpose" to subPurpose.trim().take(100),
-                "active" to active
+                "minLoanAmount" to safeMinAmt,
+                "maxLoanAmount" to safeMaxAmt,
+                "minInterestRate" to minInterestRate.coerceIn(0.0, 60.0),
+                "maxInterestRate" to maxInterestRate.coerceIn(minInterestRate.coerceIn(0.0, 60.0), 60.0),
+                "minTenureMonths" to minTenureMonths.coerceIn(1, 480),
+                "maxTenureMonths" to maxTenureMonths.coerceIn(minTenureMonths.coerceIn(1, 480), 480),
+                "displayOrder" to displayOrder.coerceAtLeast(0),
+                "applicableRoles" to applicableRoles,
+                "applicableBranches" to applicableBranches,
+                "active" to active,
+                "archived" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
             )
             if (exists) {
                 ref.update(fields).await()
@@ -1357,25 +1510,57 @@ class FlmsAdminRepository(
         commissionRatePercent: Double,
         active: Boolean = true
     ): Result<Unit> {
-        val docId = dsaId?.takeIf { it.isNotBlank() }
-            ?: "dsa_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val cleanCode = dsaCode.trim().uppercase(Locale.US).take(32)
+        val cleanName = name.trim().take(120)
+        val cleanMobile = mobile.filter { it.isDigit() }.take(15)
+        val cleanBranchId = branchId.trim().take(80)
+        MasterDataValidator.validateDsaPartner(cleanCode, cleanName, cleanMobile, cleanBranchId, commissionRatePercent)?.let {
+            return Result.failure(IllegalArgumentException(it))
+        }
+        val slug = MasterDataValidator.normalizeSlug(cleanCode).ifBlank { UUID.randomUUID().toString().replace("-", "").take(8) }.take(28)
+        val docId = dsaId?.takeIf { it.isNotBlank() } ?: "dsa_$slug"
         return try {
             requireUserId()
+            val branchSnap = db.collection("branches").document(cleanBranchId).get().await()
+            if (!branchSnap.exists() || branchSnap.getBoolean("archived") == true || branchSnap.getBoolean("active") == false) {
+                return Result.failure(IllegalArgumentException("Selected branch is inactive or does not exist."))
+            }
+            val resolvedBranchName = branchSnap.getString("name")?.takeIf { it.isNotBlank() }
+                ?: branchName.trim().ifBlank { cleanBranchId }
+
             val ref = db.collection("dsa_partners").document(docId)
-            val exists = ref.get().await().exists()
+            val existingSnap = ref.get().await()
+            if (dsaId.isNullOrBlank()) {
+                val dupCode = db.collection("dsa_partners")
+                    .whereEqualTo("dsaCode", cleanCode)
+                    .limit(5)
+                    .get()
+                    .await()
+                    .documents
+                    .any { it.getBoolean("archived") != true && it.id != docId }
+                if ((existingSnap.exists() && existingSnap.getBoolean("archived") != true) || dupCode) {
+                    return Result.failure(IllegalArgumentException("DSA code '$cleanCode' already exists."))
+                }
+            }
+
             val fields = mapOf(
-                "dsaCode" to dsaCode.trim().uppercase().take(32),
-                "name" to name.trim().take(120),
-                "mobile" to mobile.filter { it.isDigit() }.take(15),
-                "branchId" to branchId.ifBlank { "br_mumbai_west" }.take(64),
-                "branchName" to branchName.ifBlank { "Mumbai West" }.take(100),
+                "dsaCode" to cleanCode,
+                "name" to cleanName,
+                "mobile" to cleanMobile,
+                "branchId" to cleanBranchId,
+                "branchName" to resolvedBranchName.take(120),
                 "commissionRatePercent" to commissionRatePercent.coerceIn(0.0, 20.0),
-                "active" to active
+                "active" to active,
+                "archived" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (exists) {
+            if (existingSnap.exists()) {
                 ref.update(fields).await()
             } else {
                 ref.set(fields + ("createdAt" to FieldValue.serverTimestamp())).await()
+            }
+            runCatching {
+                writeAuditLog("Admin", "DSA_PARTNER", docId, "UPSERT", "Saved DSA $cleanCode ($cleanName) for $resolvedBranchName")
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

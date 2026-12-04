@@ -13,6 +13,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +33,7 @@ class UserPreferencesRepository(private val context: Context) {
         val PAIRED_LOGIN_MAP = stringPreferencesKey("paired_login_map_json")
         val BIOMETRIC_CIPHERTEXT = stringPreferencesKey("biometric_cred_ciphertext_b64")
         val BIOMETRIC_IV = stringPreferencesKey("biometric_cred_iv_b64")
+        val LAST_SYNC_MILLIS = longPreferencesKey("last_sync_millis")
     }
 
     val darkTheme: Flow<Boolean> = context.dataStore.data.map { it[Keys.DARK_THEME] ?: false }
@@ -41,6 +43,11 @@ class UserPreferencesRepository(private val context: Context) {
     val lastLoginId: Flow<String> = context.dataStore.data.map { it[Keys.LAST_LOGIN_ID] ?: "" }
     val hasBiometricEnvelope: Flow<Boolean> = context.dataStore.data.map {
         !it[Keys.BIOMETRIC_CIPHERTEXT].isNullOrBlank() && !it[Keys.BIOMETRIC_IV].isNullOrBlank()
+    }
+    val lastSyncMillis: Flow<Long> = context.dataStore.data.map { it[Keys.LAST_SYNC_MILLIS] ?: 0L }
+
+    suspend fun setLastSyncMillis(millis: Long) {
+        context.dataStore.edit { it[Keys.LAST_SYNC_MILLIS] = millis }
     }
 
     suspend fun setDarkTheme(enabled: Boolean) {

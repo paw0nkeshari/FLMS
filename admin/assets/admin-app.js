@@ -60,6 +60,7 @@ import {
 import {
   renderProductsModule,
   renderBranchesModule,
+  renderDsaPartnersModule,
   renderSettingsModule,
   renderAdminProfileModule
 } from "./admin-config-modules.js";
@@ -78,6 +79,18 @@ const persistenceReady = enableIndexedDbPersistence(db)
   .catch(() => { persistenceEnabled = false; });
 
 const $ = (id) => document.getElementById(id);
+
+const savedTheme = localStorage.getItem("flms_theme") || "light";
+if (savedTheme === "dark") document.documentElement.setAttribute("data-theme", "dark");
+document.addEventListener("DOMContentLoaded", () => {
+  $("btnThemeToggle")?.addEventListener("click", () => {
+    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+    const next = isDark ? "light" : "dark";
+    if (next === "dark") document.documentElement.setAttribute("data-theme", "dark");
+    else document.documentElement.removeAttribute("data-theme");
+    localStorage.setItem("flms_theme", next);
+  });
+});
 
 const toast = (msg) => {
   const el = $("toast");
@@ -184,6 +197,9 @@ const state = {
   selectBranch(branchId) {
     state.selectedBranchId = branchId;
     subscribeAreas(branchId);
+  },
+  async getIdToken(forceRefresh = true) {
+    return auth.currentUser ? auth.currentUser.getIdToken(forceRefresh) : "";
   }
 };
 
@@ -590,7 +606,7 @@ function startAdminStreams() {
     onSnapshot(leadsQ, (snap) => {
       state.leads = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
       updateSidebarCounts();
-      if (["dashboard", "leads", "kyc", "reports", "products", "branches", "employees"].includes(state.section)) renderCurrentSection();
+      if (["dashboard", "leads", "kyc", "reports", "products", "branches", "employees", "dsa"].includes(state.section)) renderCurrentSection();
     }, (err) => console.warn("Leads stream:", err.message))
   );
 
@@ -652,7 +668,8 @@ function startAdminStreams() {
   state.unsubs.push(
     onSnapshot(collection(db, "dsa_partners"), (snap) => {
       state.dsas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      if (["dashboard", "settings", "branches"].includes(state.section)) renderCurrentSection();
+      updateSidebarCounts();
+      if (["dashboard", "settings", "branches", "dsa", "leads"].includes(state.section)) renderCurrentSection();
     })
   );
 
@@ -792,6 +809,7 @@ function startAdminStreams() {
 function updateSidebarCounts() {
   if ($("navLeadsCount")) $("navLeadsCount").textContent = state.leads.length;
   if ($("navEmpCount")) $("navEmpCount").textContent = state.users.filter((u) => !u.archived).length;
+  if ($("navDsaCount")) $("navDsaCount").textContent = state.dsas.filter((d) => !d.archived).length;
   if ($("navTasksCount")) $("navTasksCount").textContent = state.tasks.filter((t) => (t.status || (t.completed ? "COMPLETED" : "OPEN")) !== "COMPLETED").length;
   const kycCnt = state.leads.filter((l) => normalizeLeadStatus(l.status) === "PENDING").length;
   if ($("navKycCount")) $("navKycCount").textContent = kycCnt;
@@ -802,7 +820,10 @@ function updateSidebarVisibility() {
   document.querySelectorAll(".nav-item[data-perm]").forEach((btn) => {
     const pkey = btn.dataset.perm;
     if (!pkey) return;
-    const allowed = can(state, pkey, "view").allowed;
+    const allowed =
+      pkey === "dsa.manage"
+        ? can(state, "dsa.manage", "view").allowed || can(state, "settings.manage", "view").allowed
+        : can(state, pkey, "view").allowed;
     btn.classList.toggle("hidden", !allowed);
   });
 }
@@ -814,13 +835,14 @@ const SECTION_TITLES = {
   branches: "4. Branch Management",
   geography: "5. Geographic Management",
   products: "6. Product Management",
-  leads: "7. Lead Administration",
-  kyc: "8. KYC Management",
-  tasks: "9. Task Management",
-  reports: "10. Reports & Analytics",
-  audit: "11. Audit & Security",
-  settings: "12. System Configuration",
-  profile: "13. Admin Profile"
+  dsa: "7. DSA Partners",
+  leads: "8. Lead Administration",
+  kyc: "9. KYC Management",
+  tasks: "10. Task Management",
+  reports: "11. Reports & Analytics",
+  audit: "12. Audit & Security",
+  settings: "13. System Configuration",
+  profile: "14. Admin Profile"
 };
 
 function renderCurrentSection() {
@@ -861,6 +883,9 @@ function renderCurrentSection() {
       break;
     case "products":
       renderProductsModule(container, state, db, toast, openModal);
+      break;
+    case "dsa":
+      renderDsaPartnersModule(container, state, db, toast, openModal);
       break;
     case "leads":
       renderLeadsAdminModule(container, state, db, toast, openModal);

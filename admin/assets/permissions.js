@@ -263,6 +263,15 @@ export const PERMISSION_CATALOG = [
     featureEnabled: true
   },
   {
+    permKey: "dsa.manage",
+    module: "Organization",
+    featureName: "Manage DSA Channel Partners",
+    description: "Onboard, edit, filter, enable/disable, archive, and safely delete DSA partners.",
+    supportedActions: ["view", "create", "edit", "delete"],
+    defaultScope: "GLOBAL",
+    featureEnabled: true
+  },
+  {
     permKey: "geo.manage",
     module: "Geography",
     featureName: "Manage Geographic Hierarchy",
@@ -371,6 +380,7 @@ export function buildDefaultRolePermissions(roleCode) {
     map["calculators.use"] = makePermEntry("ALLOW", ["view", "create"], "BRANCH");
     map["reports.view"] = makePermEntry("ALLOW", ["view"], "BRANCH");
     map["reports.export"] = makePermEntry("ALLOW", ["export"], "BRANCH");
+    map["dsa.manage"] = makePermEntry("ALLOW", ["view"], "BRANCH");
   } else if (roleCode === "COO" || roleCode === "CEO") {
     for (const item of PERMISSION_CATALOG) {
       if (!["permissions.manage", "admins.manage", "leads.delete", "settings.manage"].includes(item.permKey)) {
@@ -379,6 +389,7 @@ export function buildDefaultRolePermissions(roleCode) {
     }
     map["employees.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");
     map["branches.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");
+    map["dsa.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");
     map["geo.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");
     map["products.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");
     map["settings.manage"] = makePermEntry("ALLOW", ["view"], "GLOBAL");

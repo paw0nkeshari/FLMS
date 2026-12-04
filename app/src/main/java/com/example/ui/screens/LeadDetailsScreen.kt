@@ -29,10 +29,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Chat
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Visibility
@@ -61,12 +63,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.firebase.FlmsErrorMapper
 import com.example.data.model.DocType
 import com.example.data.model.DsaPartner
 import com.example.data.model.DsaPayoutStatus
@@ -76,11 +80,13 @@ import com.example.data.model.LeadDocumentMeta
 import com.example.data.model.LeadHistoryEntry
 import com.example.data.model.LeadStatus
 import com.example.data.model.TaskType
+import com.example.data.model.UiFieldRule
 import com.example.data.model.UiState
 import com.example.data.repository.PendingDocumentDraft
 import com.example.ui.components.CommunicationOutcomeDialog
 import com.example.ui.components.DocumentThumbnailTile
 import com.example.ui.components.FlmsBackButton
+import com.example.ui.components.FlmsBannerCard
 import com.example.ui.components.FlmsCard
 import com.example.ui.components.FlmsDropdownField
 import com.example.ui.components.FlmsHeaderContainer
@@ -91,6 +97,7 @@ import com.example.ui.components.KycDocumentViewerDialog
 import com.example.ui.components.LeadStatusBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.components.WhatsAppTemplateDialog
+import com.example.ui.theme.FlmsNumericStyle
 import com.example.ui.theme.LocalFlmsColors
 import com.example.util.LocationHelper
 import com.example.util.MediaFileHelper
@@ -107,6 +114,7 @@ fun LeadDetailsScreen(
     history: List<LeadHistoryEntry>,
     documents: List<LeadDocumentMeta>,
     dsaPartners: List<DsaPartner> = emptyList(),
+    resolvedUiFields: Map<String, UiFieldRule> = emptyMap(),
     canUnmaskPan: Boolean = false,
     panSectionVisible: Boolean = true,
     canEditLead: Boolean = true,
@@ -116,6 +124,7 @@ fun LeadDetailsScreen(
     onOpenCalculatorForLead: (Lead) -> Unit,
     onAddFollowUp: (Lead, TaskType, Timestamp, String, String, () -> Unit) -> Unit,
     onUpdateStatus: (Lead, LeadStatus, String, () -> Unit) -> Unit,
+    onEditLead: (Lead, String?, String?, String?, Long?, String?, String?, String?, String?, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, d -> d() },
     onReuploadDocument: (Lead, String?, PendingDocumentDraft) -> Unit = { _, _, _ -> },
     onLogCommunication: (Lead, String, String, String, Boolean, TaskType, Timestamp?, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, done -> done() },
     onRecordDisbursement: (Lead, Long, Long, Double, DsaPayoutStatus, Boolean, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, done -> done() },
@@ -129,6 +138,7 @@ fun LeadDetailsScreen(
 
     var showFollowUpDialog by remember { mutableStateOf(false) }
     var showStatusDialog by remember { mutableStateOf(false) }
+    var showEditLeadDialog by remember { mutableStateOf(false) }
     var showWhatsAppDialog by remember { mutableStateOf(false) }
     var showDisbursementDialog by remember { mutableStateOf(false) }
     var showSiteVisitDialog by remember { mutableStateOf(false) }
@@ -212,7 +222,7 @@ fun LeadDetailsScreen(
                             onReuploadDocument(lead, existing?.id, draft)
                             viewingDocPair = null
                         }
-                        .onFailure { onShowMessage(it.localizedMessage ?: "Failed to save captured photo") }
+                        .onFailure { onShowMessage(FlmsErrorMapper.toUserMessage(it, "Failed to save captured photo")) }
                 }
             }
 
@@ -243,7 +253,7 @@ fun LeadDetailsScreen(
                         onReuploadDocument(lead, existing?.id, draft)
                         viewingDocPair = null
                     }
-                    .onFailure { onShowMessage(it.localizedMessage ?: "Selected file invalid or >5MB") }
+                    .onFailure { onShowMessage(FlmsErrorMapper.toUserMessage(it, "Selected file invalid or >5MB")) }
             }
 
             val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -280,15 +290,33 @@ fun LeadDetailsScreen(
                         FlmsHeaderContainer(bottomCornerRadius = 30.dp) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                FlmsBackButton(onClick = onBack)
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = "Lead details",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = semantic.onHeader
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FlmsBackButton(onClick = onBack)
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "Lead details",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = semantic.onHeader
+                                    )
+                                }
+                                if (canEditLead && !isTerminal) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = semantic.headerGlass
+                                    ) {
+                                        TextButton(
+                                            onClick = { showEditLeadDialog = true },
+                                            modifier = Modifier.testTag("lead_edit_button")
+                                        ) {
+                                            Icon(Icons.Outlined.Edit, contentDescription = "Edit lead", tint = semantic.onHeader, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Edit", color = semantic.onHeader, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(18.dp))
@@ -468,14 +496,37 @@ fun LeadDetailsScreen(
                                 }
                             }
                             HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 10.dp))
-                            DetailKeyValueRow(label = "Required amount", value = FlmsFormatters.formatInr(lead.loanAmount))
+                            DetailKeyValueRow(
+                                label = "Required amount",
+                                value = FlmsFormatters.formatInr(lead.loanAmount),
+                                numericValue = true
+                            )
+
+                            if (lead.scheme.isNotBlank()) {
+                                HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 10.dp))
+                                DetailKeyValueRow(label = "Scheme", value = lead.scheme)
+                            }
 
                             if (lead.attachedEmiAmount != null) {
                                 HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 10.dp))
                                 DetailKeyValueRow(
                                     label = "Estimated EMI",
-                                    value = "${FlmsFormatters.formatInr(lead.attachedEmiAmount)}/mo (${lead.attachedTenureMonths ?: 60}m @ ${lead.attachedInterestRate ?: 12.0}%)"
+                                    value = "${FlmsFormatters.formatInr(lead.attachedEmiAmount)}/mo (${lead.attachedTenureMonths ?: 60}m @ ${lead.attachedInterestRate ?: 12.0}%)",
+                                    numericValue = true
                                 )
+                            }
+
+                            val customEntries = remember(lead.customFields) {
+                                lead.customFields.entries
+                                    .filter { it.value != null && it.value.toString().isNotBlank() }
+                                    .sortedBy { it.key }
+                            }
+                            if (customEntries.isNotEmpty()) {
+                                customEntries.forEach { (k, v) ->
+                                    HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 10.dp))
+                                    val prettyKey = k.replace('_', ' ').replaceFirstChar { c -> c.uppercaseChar() }
+                                    DetailKeyValueRow(label = prettyKey, value = v.toString())
+                                }
                             }
 
                             HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 10.dp))
@@ -549,14 +600,14 @@ fun LeadDetailsScreen(
                                     Text("Sanctioned", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
                                         text = lead.sanctionedAmount?.let { FlmsFormatters.formatInr(it) } ?: "—",
-                                        style = MaterialTheme.typography.titleSmall
+                                        style = MaterialTheme.typography.titleSmall.merge(FlmsNumericStyle)
                                     )
                                 }
                                 Column {
                                     Text("Disbursed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
                                         text = lead.disbursedAmount?.let { FlmsFormatters.formatInr(it) } ?: "—",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleSmall.merge(FlmsNumericStyle),
                                         color = semantic.successFg,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -565,7 +616,7 @@ fun LeadDetailsScreen(
                                     Text("Commission", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
                                         text = lead.dsaCommissionAmount?.let { FlmsFormatters.formatInr(it) } ?: "—",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleSmall.merge(FlmsNumericStyle),
                                         color = MaterialTheme.colorScheme.secondary
                                     )
                                 }
@@ -831,7 +882,7 @@ fun LeadDetailsScreen(
                                 }
                                 .onFailure { err ->
                                     capturing = false
-                                    onShowMessage(err.localizedMessage ?: "Location unavailable")
+                                    onShowMessage(FlmsErrorMapper.toUserMessage(err, "Location unavailable"))
                                 }
                         }
                     } else {
@@ -879,7 +930,7 @@ fun LeadDetailsScreen(
                                             }
                                             .onFailure { err ->
                                                 capturing = false
-                                                onShowMessage(err.localizedMessage ?: "Location unavailable")
+                                                onShowMessage(FlmsErrorMapper.toUserMessage(err, "Location unavailable"))
                                             }
                                     }
                                 } else {
@@ -919,20 +970,187 @@ fun LeadDetailsScreen(
                     }
                 )
             }
+
+            if (showEditLeadDialog) {
+                EditLeadDetailsDialog(
+                    lead = lead,
+                    resolvedUiFields = resolvedUiFields,
+                    onDismiss = { showEditLeadDialog = false },
+                    onSave = { name, mobile, pan, amount, area, pin, address, scheme ->
+                        onEditLead(lead, name, mobile, pan, amount, area, pin, address, scheme) {
+                            showEditLeadDialog = false
+                        }
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun DetailKeyValueRow(label: String, value: String) {
+private fun DetailKeyValueRow(label: String, value: String, numericValue: Boolean = false) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(text = value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = value,
+            style = if (numericValue) MaterialTheme.typography.titleMedium.merge(FlmsNumericStyle) else MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.SemiBold
+        )
     }
+}
+
+@Composable
+private fun EditLeadDetailsDialog(
+    lead: Lead,
+    resolvedUiFields: Map<String, UiFieldRule>,
+    onDismiss: () -> Unit,
+    onSave: (String?, String?, String?, Long?, String?, String?, String?, String?) -> Unit
+) {
+    val nameRule = resolvedUiFields["lead.customerName"] ?: UiFieldRule()
+    val mobileRule = resolvedUiFields["lead.mobile"] ?: UiFieldRule()
+    val panRule = resolvedUiFields["lead.panNumber"] ?: UiFieldRule()
+    val amountRule = resolvedUiFields["lead.loanAmount"] ?: UiFieldRule()
+    val geoRule = resolvedUiFields["lead.geography"] ?: UiFieldRule()
+
+    var customerName by remember(lead.id) { mutableStateOf(lead.customerName) }
+    var mobile by remember(lead.id) { mutableStateOf(lead.mobile) }
+    var panNumber by remember(lead.id) { mutableStateOf(lead.panNumber) }
+    var loanAmountInput by remember(lead.id) { mutableStateOf(lead.loanAmount.toString()) }
+    var area by remember(lead.id) { mutableStateOf(lead.area) }
+    var pinCode by remember(lead.id) { mutableStateOf(lead.pinCode) }
+    var addressLine by remember(lead.id) { mutableStateOf(lead.addressLine) }
+    var scheme by remember(lead.id) { mutableStateOf(lead.scheme) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Lead ${lead.leadNumber}") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (nameRule.visible) {
+                    FlmsLabeledTextField(
+                        label = "Customer / Entity Name",
+                        value = customerName,
+                        onValueChange = { customerName = it; errorMsg = null },
+                        placeholder = "Customer Name",
+                        enabled = nameRule.editable,
+                        testTag = "edit_lead_name_input"
+                    )
+                }
+                if (mobileRule.visible) {
+                    FlmsLabeledTextField(
+                        label = "Mobile (10 digits)",
+                        value = mobile,
+                        onValueChange = { mobile = it.filter { c -> c.isDigit() }.take(10); errorMsg = null },
+                        placeholder = "9876543210",
+                        enabled = mobileRule.editable,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        testTag = "edit_lead_mobile_input"
+                    )
+                }
+                if (panRule.visible) {
+                    FlmsLabeledTextField(
+                        label = if (panRule.required) "PAN Number *" else "PAN Number",
+                        value = panNumber,
+                        onValueChange = { panNumber = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(10); errorMsg = null },
+                        placeholder = "ABCDE1234F",
+                        enabled = panRule.editable,
+                        testTag = "edit_lead_pan_input"
+                    )
+                }
+                if (amountRule.visible) {
+                    FlmsLabeledTextField(
+                        label = "Loan Amount (₹)",
+                        value = loanAmountInput,
+                        onValueChange = { loanAmountInput = it.filter { c -> c.isDigit() }.take(10); errorMsg = null },
+                        placeholder = "1000000",
+                        enabled = amountRule.editable,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        testTag = "edit_lead_amount_input"
+                    )
+                }
+                FlmsLabeledTextField(
+                    label = "Scheme (optional)",
+                    value = scheme,
+                    onValueChange = { scheme = it },
+                    placeholder = "MSME Growth Scheme",
+                    testTag = "edit_lead_scheme_input"
+                )
+                if (geoRule.visible) {
+                    FlmsLabeledTextField(
+                        label = "Area",
+                        value = area,
+                        onValueChange = { area = it },
+                        placeholder = "Area",
+                        enabled = geoRule.editable
+                    )
+                    FlmsLabeledTextField(
+                        label = "PIN Code (6 digits)",
+                        value = pinCode,
+                        onValueChange = { pinCode = it.filter { c -> c.isDigit() }.take(6); errorMsg = null },
+                        placeholder = "400001",
+                        enabled = geoRule.editable,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                }
+                FlmsLabeledTextField(
+                    label = "Address Line",
+                    value = addressLine,
+                    onValueChange = { addressLine = it },
+                    placeholder = "Full address"
+                )
+                if (errorMsg != null) {
+                    FlmsBannerCard(message = errorMsg.orEmpty(), isError = true)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val cleanName = customerName.trim()
+                    val cleanMobile = mobile.filter { it.isDigit() }
+                    val cleanPan = panNumber.trim().uppercase()
+                    val parsedAmount = loanAmountInput.toLongOrNull() ?: 0L
+                    when {
+                        nameRule.visible && nameRule.editable && cleanName.length < 2 ->
+                            errorMsg = "Enter a valid customer name (min 2 chars)"
+                        mobileRule.visible && mobileRule.editable && cleanMobile.length != 10 ->
+                            errorMsg = "Enter a valid 10-digit mobile number"
+                        panRule.visible && panRule.editable && (panRule.required || cleanPan.isNotEmpty()) && !Regex("^[A-Z]{5}[0-9]{4}[A-Z]$").matches(cleanPan) ->
+                            errorMsg = "Enter a valid 10-character PAN (e.g. ABCDE1234F)"
+                        amountRule.visible && amountRule.editable && parsedAmount < 10_000L ->
+                            errorMsg = "Loan amount must be at least ₹10,000"
+                        geoRule.visible && geoRule.editable && pinCode.isNotBlank() && pinCode.length != 6 ->
+                            errorMsg = "PIN code must be 6 digits"
+                        else -> onSave(
+                            cleanName.takeIf { nameRule.visible && nameRule.editable },
+                            cleanMobile.takeIf { mobileRule.visible && mobileRule.editable },
+                            cleanPan.takeIf { panRule.visible && panRule.editable },
+                            parsedAmount.takeIf { amountRule.visible && amountRule.editable },
+                            area.trim().takeIf { geoRule.visible && geoRule.editable },
+                            pinCode.trim().takeIf { geoRule.visible && geoRule.editable },
+                            addressLine.trim(),
+                            scheme.trim()
+                        )
+                    }
+                },
+                modifier = Modifier.testTag("edit_lead_save_button")
+            ) {
+                Text("Save Changes", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

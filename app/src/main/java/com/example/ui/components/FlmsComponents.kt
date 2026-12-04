@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +72,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -349,14 +352,15 @@ fun FlmsDropdownField(
         )
         Spacer(modifier = Modifier.height(6.dp))
         Box {
+            val interactive = enabled && options.isNotEmpty()
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
                     .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
-                    .clickable(enabled = enabled && options.isNotEmpty()) { expanded = true },
+                    .clickable(enabled = interactive) { expanded = true },
                 shape = RoundedCornerShape(14.dp),
-                color = semantic.inputBackground,
+                color = if (interactive) semantic.inputBackground else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                 border = BorderStroke(
                     width = 1.dp,
                     color = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
@@ -372,8 +376,8 @@ fun FlmsDropdownField(
                     Text(
                         text = selectedValue.ifBlank { placeholder },
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (selectedValue.isBlank()) {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        color = if (selectedValue.isBlank() || !interactive) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         },
@@ -384,7 +388,7 @@ fun FlmsDropdownField(
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
                         contentDescription = "Select $label",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (interactive) 1f else 0.5f)
                     )
                 }
             }
@@ -580,13 +584,13 @@ fun FlmsBottomNavBar(
             }
         }
 
-        // Central prominent elevated Add Lead '+' button in Brand Orange (#ED5B00)
+        // Central elevated Add Lead '+' FAB
         Box(
             modifier = Modifier
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .offset(y = (-24).dp)
                 .size(56.dp)
-                .shadow(8.dp, CircleShape)
+                .shadow(10.dp, CircleShape)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.secondary)
                 .border(3.dp, MaterialTheme.colorScheme.surface, CircleShape)
@@ -672,13 +676,53 @@ fun FlmsEmptyState(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+fun FlmsBannerCard(
+    message: String,
+    modifier: Modifier = Modifier,
+    isError: Boolean = true
+) {
+    val semantic = LocalFlmsColors.current
+    val bg = if (isError) semantic.dangerBg else semantic.warningBg
+    val fg = if (isError) semantic.dangerFg else semantic.warningFg
+    val border = if (isError) semantic.dangerBorder else semantic.cardBorder
+    val icon = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.Info
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = bg,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, border)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = fg,
+                modifier = Modifier.weight(1f)
             )
         }
     }

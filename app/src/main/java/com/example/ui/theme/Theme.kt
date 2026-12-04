@@ -12,18 +12,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val FlmsLightColorScheme = lightColorScheme(
-    primary = FlmsPurple,
+    primary = FlmsElectricIndigo,
     onPrimary = FlmsWhite,
-    primaryContainer = Color(0xFFF3E8FF),
-    onPrimaryContainer = FlmsPurpleDeep,
-    secondary = FlmsOrange,
+    primaryContainer = FlmsIndigoSoft,
+    onPrimaryContainer = FlmsDeepIndigo,
+    secondary = FlmsDeepIndigo,
     onSecondary = FlmsWhite,
-    secondaryContainer = Color(0xFFFFEFE5),
-    onSecondaryContainer = Color(0xFF7D2E00),
-    tertiary = FlmsCopper,
+    secondaryContainer = Color(0xFFE0E7FF),
+    onSecondaryContainer = FlmsDeepIndigo,
+    tertiary = FlmsEmerald,
     onTertiary = FlmsWhite,
-    tertiaryContainer = Color(0xFFFFF2E8),
-    onTertiaryContainer = Color(0xFF6E3512),
+    tertiaryContainer = Color(0xFFD1FAE5),
+    onTertiaryContainer = Color(0xFF065F46),
     background = FlmsBackgroundLight,
     onBackground = FlmsTextPrimaryLight,
     surface = FlmsSurfaceLight,
@@ -31,23 +31,23 @@ private val FlmsLightColorScheme = lightColorScheme(
     surfaceVariant = FlmsSurfaceVariantLight,
     onSurfaceVariant = FlmsTextSecondaryLight,
     outline = FlmsOutlineLight,
-    error = Color(0xFFC81E3A),
+    error = Color(0xFFDC2626),
     onError = FlmsWhite
 )
 
 private val FlmsDarkColorScheme = darkColorScheme(
-    primary = Color(0xFFB580FF),
-    onPrimary = Color(0xFF280550),
-    primaryContainer = Color(0xFF3E0E70),
-    onPrimaryContainer = Color(0xFFF3E8FF),
-    secondary = FlmsApricot,
-    onSecondary = Color(0xFF3D1700),
-    secondaryContainer = Color(0xFF562304),
-    onSecondaryContainer = Color(0xFFFFE6D6),
-    tertiary = FlmsCopper,
-    onTertiary = FlmsWhite,
-    tertiaryContainer = FlmsSurfaceVariantDark,
-    onTertiaryContainer = FlmsApricot,
+    primary = Color(0xFF818CF8),
+    onPrimary = Color(0xFF0B0D14),
+    primaryContainer = Color(0xFF1E1B4B),
+    onPrimaryContainer = Color(0xFFE0E7FF),
+    secondary = Color(0xFF6366F1),
+    onSecondary = FlmsWhite,
+    secondaryContainer = Color(0xFF1E2438),
+    onSecondaryContainer = Color(0xFFC7D2FE),
+    tertiary = Color(0xFF34D399),
+    onTertiary = Color(0xFF042216),
+    tertiaryContainer = Color(0xFF063222),
+    onTertiaryContainer = Color(0xFF6EE7B7),
     background = FlmsBackgroundDark,
     onBackground = FlmsTextPrimaryDark,
     surface = FlmsSurfaceDark,
@@ -55,8 +55,8 @@ private val FlmsDarkColorScheme = darkColorScheme(
     surfaceVariant = FlmsSurfaceVariantDark,
     onSurfaceVariant = FlmsTextSecondaryDark,
     outline = FlmsOutlineDark,
-    error = Color(0xFFFF8FA0),
-    onError = Color(0xFF4A0D18)
+    error = Color(0xFFFCA5A5),
+    onError = Color(0xFF450A0A)
 )
 
 val FlmsShapes = Shapes(

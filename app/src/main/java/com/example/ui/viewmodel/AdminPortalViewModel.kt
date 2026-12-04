@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.AdminProvisionResult
 import com.example.auth.AuthHelper
+import com.example.data.firebase.FlmsErrorMapper
 import com.example.data.model.AdminAuditLogEntry
 import com.example.data.model.AreaConfig
 import com.example.data.model.AuditLogEntry
@@ -12,8 +13,10 @@ import com.example.data.model.AuthEventEntry
 import com.example.data.model.BranchConfig
 import com.example.data.model.DocVerificationStatus
 import com.example.data.model.DsaPartner
+import com.example.data.model.DynamicFieldDefinition
 import com.example.data.model.EmployeeProfile
 import com.example.data.model.FieldTask
+import com.example.data.model.FormSchemaDoc
 import com.example.data.model.GeoCountry
 import com.example.data.model.GeoDistrict
 import com.example.data.model.GeoState
@@ -96,7 +99,7 @@ class AdminPortalViewModel(
                     branchIdFilter = if (scope.isGlobal) null else scope.branchId
                 )
                     .map<List<Lead>, UiState<List<Lead>>> { UiState.Success(it) }
-                    .catch { err -> emit(UiState.Error(err.localizedMessage ?: "Admin/BM access required")) }
+                    .catch { err -> emit(UiState.Error(FlmsErrorMapper.toUserMessage(err, "Admin or Branch Manager access is required to view team leads."))) }
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
@@ -200,6 +203,10 @@ class AdminPortalViewModel(
         .catch { emit(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
+    val formSchema: StateFlow<FormSchemaDoc?> = flmsRepository.observeFormSchema()
+        .catch { emit(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
     val permissionCatalog: StateFlow<Map<String, PermissionCatalogEntry>> = flmsRepository.observePermissionCatalog()
         .catch { emit(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
@@ -230,6 +237,9 @@ class AdminPortalViewModel(
     fun observeLeadHistory(leadId: String): Flow<List<LeadHistoryEntry>> =
         adminRepository.observeLeadHistoryAdmin(leadId).catch { emit(emptyList()) }
 
+    fun observeRolePermissions(roleCode: String): Flow<Map<String, com.example.data.model.PermissionActionEntry>> =
+        flmsRepository.observeRolePermissions(roleCode).catch { emit(emptyMap()) }
+
     fun reviewDocument(
         lead: Lead,
         doc: LeadDocumentMeta,
@@ -240,7 +250,7 @@ class AdminPortalViewModel(
         viewModelScope.launch {
             adminRepository.reviewLeadDocument(lead, doc, reviewerName, status, reason)
                 .onSuccess { _events.tryEmit("${doc.docType} marked ${status.label}") }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to review document") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to review document")) }
         }
     }
 
@@ -267,7 +277,7 @@ class AdminPortalViewModel(
                 _events.tryEmit("Lead ${lead.leadNumber} updated")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to update lead")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update lead"))
             }
         }
     }
@@ -299,7 +309,7 @@ class AdminPortalViewModel(
                 _events.tryEmit("Task assigned to ${assignee.name}")
                 onSuccess()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Failed to assign task")
+                _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to assign task"))
             }
         }
     }
@@ -319,7 +329,7 @@ class AdminPortalViewModel(
                     onSuccess()
                 }
                 .onFailure { err ->
-                    _events.tryEmit(err.localizedMessage ?: "Failed to update task")
+                    _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update task"))
                 }
         }
     }
@@ -343,8 +353,8 @@ class AdminPortalViewModel(
         onResult: (Result<AdminProvisionResult>) -> Unit
     ) {
         viewModelScope.launch {
-            val err = IllegalStateException("Client-side account provisioning has been deprecated for security. Please use the secure Local Admin CLI (npx flms-admin provision).")
-            _events.tryEmit(err.localizedMessage ?: "Provisioning disabled")
+            val err = IllegalStateException("Client-side account provisioning is disabled on mobile. Use the Web Admin Control Panel on an authorized Admin workstation.")
+            _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Provisioning disabled"))
             onResult(Result.failure(err))
         }
     }
@@ -358,7 +368,7 @@ class AdminPortalViewModel(
         viewModelScope.launch {
             adminRepository.resolvePasswordResetRequest(req, actorName, newStatus, resolutionNote)
                 .onSuccess { _events.tryEmit("Reset request ${newStatus.lowercase()} for ${req.loginId}") }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to update reset request") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update reset request")) }
         }
     }
 
@@ -371,7 +381,7 @@ class AdminPortalViewModel(
         viewModelScope.launch {
             adminRepository.toggleEmployeeStatus(user, newStatus, actorName, reason)
                 .onSuccess { _events.tryEmit("${user.name} marked $newStatus") }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to change employee status") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to change employee status")) }
         }
     }
 
@@ -387,7 +397,7 @@ class AdminPortalViewModel(
                     _events.tryEmit(if (makeAdmin) "Granted Admin access to ${user.name}" else "Revoked Admin access from ${user.name}")
                 }
                 .onFailure { err ->
-                    _events.tryEmit(err.localizedMessage ?: "Failed to update Admin access")
+                    _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update Admin access"))
                 }
         }
     }
@@ -399,7 +409,7 @@ class AdminPortalViewModel(
                     _events.tryEmit("Branch '$name' saved")
                     onSuccess()
                 }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to save branch") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to save branch")) }
         }
     }
 
@@ -410,7 +420,7 @@ class AdminPortalViewModel(
                     _events.tryEmit("Area '$name' added")
                     onSuccess()
                 }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to save area") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to save area")) }
         }
     }
 
@@ -421,7 +431,7 @@ class AdminPortalViewModel(
                     _events.tryEmit("Country '$name' saved")
                     onSuccess()
                 }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to save country") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to save country")) }
         }
     }
 
@@ -432,7 +442,7 @@ class AdminPortalViewModel(
                     _events.tryEmit("State '$name' saved")
                     onSuccess()
                 }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to save state") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to save state")) }
         }
     }
 
@@ -443,7 +453,7 @@ class AdminPortalViewModel(
                     _events.tryEmit("District '$name' saved")
                     onSuccess()
                 }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to save district") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to save district")) }
         }
     }
 
@@ -454,7 +464,7 @@ class AdminPortalViewModel(
                     _events.tryEmit("Master option '$label' saved")
                     onSuccess()
                 }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to save master option") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to save master option")) }
         }
     }
 
@@ -474,7 +484,23 @@ class AdminPortalViewModel(
                     _events.tryEmit("UI rule updated for $fieldKey")
                     onSuccess()
                 }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to update UI field rule") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update UI field rule")) }
+        }
+    }
+
+    fun saveFormSchema(
+        fields: List<DynamicFieldDefinition>,
+        schemaVersion: Int,
+        actorName: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            adminRepository.upsertFormSchema(fields, schemaVersion, actorName)
+                .onSuccess {
+                    _events.tryEmit("Dynamic form schema v$schemaVersion published")
+                    onSuccess()
+                }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to publish form schema")) }
         }
     }
 
@@ -482,7 +508,7 @@ class AdminPortalViewModel(
         viewModelScope.launch {
             adminRepository.setFeatureKillSwitch(permKey, enabled, actorName)
                 .onSuccess { _events.tryEmit("$permKey ${if (enabled) "enabled" else "disabled"} globally") }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to update feature toggle") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update feature toggle")) }
         }
     }
 
@@ -490,7 +516,7 @@ class AdminPortalViewModel(
         viewModelScope.launch {
             adminRepository.setRolePermission(roleCode, permKey, allow, actorName)
                 .onSuccess { _events.tryEmit("$roleCode -> $permKey set to ${if (allow) "ALLOW" else "DENY"}") }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to update role permission") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to update role permission")) }
         }
     }
 
@@ -503,7 +529,7 @@ class AdminPortalViewModel(
                     onDone(count)
                 }
                 .onFailure { err ->
-                    _events.tryEmit(err.localizedMessage ?: "Migration failed")
+                    _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Migration failed"))
                 }
         }
     }
@@ -515,21 +541,42 @@ class AdminPortalViewModel(
         productCode: String,
         purpose: String,
         subPurpose: String,
+        itemId: String? = null,
+        scheme: String = "",
+        minLoanAmount: Long = 10_000L,
+        maxLoanAmount: Long = 500_000_000L,
+        minInterestRate: Double = 6.0,
+        maxInterestRate: Double = 36.0,
+        minTenureMonths: Int = 6,
+        maxTenureMonths: Int = 360,
+        displayOrder: Int = 0,
+        applicableRoles: List<String> = emptyList(),
+        applicableBranches: List<String> = emptyList(),
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
             adminRepository.upsertLoanCatalogItem(
-                itemId = null,
+                itemId = itemId,
                 productType = productType,
                 productCategory = productCategory,
                 product = product,
                 productCode = productCode,
                 purpose = purpose,
-                subPurpose = subPurpose
+                subPurpose = subPurpose,
+                scheme = scheme,
+                minLoanAmount = minLoanAmount,
+                maxLoanAmount = maxLoanAmount,
+                minInterestRate = minInterestRate,
+                maxInterestRate = maxInterestRate,
+                minTenureMonths = minTenureMonths,
+                maxTenureMonths = maxTenureMonths,
+                displayOrder = displayOrder,
+                applicableRoles = applicableRoles,
+                applicableBranches = applicableBranches
             ).onSuccess {
-                _events.tryEmit("Product '$product' added to catalog")
+                _events.tryEmit("Product '$product' saved to catalog")
                 onSuccess()
-            }.onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to save product") }
+            }.onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to save product")) }
         }
     }
 
@@ -554,7 +601,7 @@ class AdminPortalViewModel(
             ).onSuccess {
                 _events.tryEmit("DSA '$dsaCode' saved")
                 onSuccess()
-            }.onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Failed to save DSA") }
+            }.onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Failed to save DSA")) }
         }
     }
 
@@ -571,7 +618,7 @@ class AdminPortalViewModel(
                     _events.tryEmit("${user.name} updated ($newRole)")
                     onSuccess()
                 }
-                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Admin access required to change roles") }
+                .onFailure { err -> _events.tryEmit(FlmsErrorMapper.toUserMessage(err, "Admin access required to change roles")) }
         }
     }
 }

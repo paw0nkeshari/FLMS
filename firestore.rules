@@ -209,12 +209,14 @@ service cloud.firestore {
       data.productCategory is string &&
       data.product is string &&
       data.productCode is string &&
+      optStr(data, 'scheme', 120) &&
       data.purpose is string &&
       data.subPurpose is string &&
       data.loanAmount is int && data.loanAmount >= 10000 && data.loanAmount <= 500000000 &&
       (!('sanctionedAmount' in data) || data.sanctionedAmount == null || (data.sanctionedAmount is int && data.sanctionedAmount >= 0)) &&
       (!('disbursedAmount' in data) || data.disbursedAmount == null || (data.disbursedAmount is int && data.disbursedAmount >= 0)) &&
       (!('dsaPayoutStatus' in data) || data.dsaPayoutStatus in ['NOT_APPLICABLE', 'PENDING', 'APPROVED', 'PAID']) &&
+      (!('customFields' in data) || data.customFields is map) &&
       // Strictly ONLY 4 standardized statuses across the entire FLMS ecosystem
       data.status in ['OPEN', 'PENDING', 'APPROVED', 'REJECTED'] &&
       data.kycConsentGiven is bool &&
@@ -234,7 +236,7 @@ service cloud.firestore {
       isStr(data.docType, 2, 60) &&
       isStr(data.fileName, 1, 180) &&
       isStr(data.mimeType, 3, 80) &&
-      data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 10485760 &&
+      data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 5242880 &&
       isStr(data.localPath, 1, 300) &&
       isStr(data.storagePath, 1, 300) &&
       isStr(data.checksumSha256, 8, 128) &&
@@ -261,7 +263,7 @@ service cloud.firestore {
         'CREATED', 'CALL_LOG', 'STATUS_CHANGE', 'FOLLOW_UP',
         'KYC_UPLOAD', 'KYC_REVIEW', 'REASSIGNED', 'BULK_REASSIGNED',
         'BULK_REJECTED', 'CALCULATOR_ATTACHED', 'DISBURSED_UPDATE',
-        'PAN_UNMASKED', 'PROFILE_VIEW',
+        'PAN_UNMASKED', 'PROFILE_VIEW', 'LEAD_EDITED',
         'MEDIA_RETENTION_CANCELLED', 'MEDIA_CLEANUP_DELETED', 'LEGAL_HOLD_UPDATED'
       ] &&
       data.status in ['OPEN', 'PENDING', 'APPROVED', 'REJECTED'] &&
@@ -643,36 +645,36 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /geo_countries/{countryId} {
       allow read: if isActiveEmployee() || isAdmin();
-      allow create, update: if (isAdmin() || hasPermission('branches.manage')) &&
+      allow create, update: if (isAdmin() || hasPermission('geo.manage') || hasPermission('branches.manage')) &&
         noPasswordSecrets(request.resource.data) &&
         isStr(request.resource.data.name, 2, 100) &&
         isStr(request.resource.data.code, 2, 16) &&
         request.resource.data.active is bool &&
         request.resource.data.archived is bool;
-      allow delete: if isAdmin() || hasPermission('branches.manage');
+      allow delete: if isAdmin() || hasPermission('geo.manage') || hasPermission('branches.manage');
     }
 
     match /geo_states/{stateId} {
       allow read: if isActiveEmployee() || isAdmin();
-      allow create, update: if (isAdmin() || hasPermission('branches.manage')) &&
+      allow create, update: if (isAdmin() || hasPermission('geo.manage') || hasPermission('branches.manage')) &&
         noPasswordSecrets(request.resource.data) &&
         isStr(request.resource.data.countryId, 2, 80) &&
         isStr(request.resource.data.name, 2, 100) &&
         isStr(request.resource.data.code, 1, 20) &&
         request.resource.data.active is bool &&
         request.resource.data.archived is bool;
-      allow delete: if isAdmin() || hasPermission('branches.manage');
+      allow delete: if isAdmin() || hasPermission('geo.manage') || hasPermission('branches.manage');
     }
 
     match /geo_districts/{districtId} {
       allow read: if isActiveEmployee() || isAdmin();
-      allow create, update: if (isAdmin() || hasPermission('branches.manage')) &&
+      allow create, update: if (isAdmin() || hasPermission('geo.manage') || hasPermission('branches.manage')) &&
         noPasswordSecrets(request.resource.data) &&
         isStr(request.resource.data.stateId, 2, 80) &&
         isStr(request.resource.data.name, 2, 100) &&
         request.resource.data.active is bool &&
         request.resource.data.archived is bool;
-      allow delete: if isAdmin() || hasPermission('branches.manage');
+      allow delete: if isAdmin() || hasPermission('geo.manage') || hasPermission('branches.manage');
     }
 
     match /branches/{branchId} {
@@ -713,15 +715,16 @@ service cloud.firestore {
 
     match /dsa_partners/{dsaId} {
       allow read: if isActiveEmployee() || isAdmin();
-      allow create, update: if (isAdmin() || hasPermission('settings.manage')) &&
+      allow create, update: if (isAdmin() || hasPermission('dsa.manage') || hasPermission('settings.manage')) &&
         !('id' in request.resource.data) &&
+        noPasswordSecrets(request.resource.data) &&
         isStr(request.resource.data.dsaCode, 2, 32) &&
         isStr(request.resource.data.name, 2, 120) &&
         isStr(request.resource.data.mobile, 10, 15) &&
         isStr(request.resource.data.branchId, 2, 80) &&
         isStr(request.resource.data.branchName, 2, 120) &&
         request.resource.data.active is bool;
-      allow delete: if isAdmin() || hasPermission('settings.manage');
+      allow delete: if isAdmin() || hasPermission('dsa.manage') || hasPermission('settings.manage');
     }
 
     match /loan_catalog/{productId} {
@@ -732,6 +735,7 @@ service cloud.firestore {
         isStr(request.resource.data.productCategory, 2, 80) &&
         isStr(request.resource.data.product, 2, 120) &&
         isStr(request.resource.data.productCode, 1, 20) &&
+        optStr(request.resource.data, 'scheme', 120) &&
         isStr(request.resource.data.purpose, 2, 120) &&
         isStr(request.resource.data.subPurpose, 2, 120) &&
         request.resource.data.active is bool;
@@ -804,7 +808,21 @@ service cloud.firestore {
 
     match /admin_audit_logs/{logId} {
       allow read: if isAdmin() || (isActiveEmployee() && hasPermission('audit.view'));
-      allow create: if (isAdmin() || isManagerOrExec() || hasPermission('reports.export')) &&
+      allow create: if (
+        isAdmin() ||
+        isManagerOrExec() ||
+        hasPermission('reports.export') ||
+        hasPermission('employees.manage') ||
+        hasPermission('branches.manage') ||
+        hasPermission('geo.manage') ||
+        hasPermission('dsa.manage') ||
+        hasPermission('products.manage') ||
+        hasPermission('settings.manage') ||
+        hasPermission('tasks.manage') ||
+        hasPermission('leads.reassign') ||
+        hasPermission('kyc.review') ||
+        hasPermission('permissions.manage')
+      ) &&
         noPasswordSecrets(request.resource.data) &&
         request.resource.data.keys().hasAll([
           'actorUid', 'actorName', 'targetType', 'targetId', 'action', 'reason', 'createdAt'

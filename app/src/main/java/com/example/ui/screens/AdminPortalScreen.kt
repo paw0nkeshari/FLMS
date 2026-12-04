@@ -114,6 +114,7 @@ fun AdminPortalScreen(
     val masterOptions by adminViewModel.masterOptions.collectAsStateWithLifecycle()
     val uiFieldConfigs by adminViewModel.uiFieldConfigs.collectAsStateWithLifecycle()
     val permissionCatalog by adminViewModel.permissionCatalog.collectAsStateWithLifecycle()
+    val formSchema by adminViewModel.formSchema.collectAsStateWithLifecycle()
     val loanCatalog by adminViewModel.loanCatalog.collectAsStateWithLifecycle()
     val dsaPartners by adminViewModel.dsaPartners.collectAsStateWithLifecycle()
     val selectedBranchId by adminViewModel.selectedBranchId.collectAsStateWithLifecycle()
@@ -133,10 +134,14 @@ fun AdminPortalScreen(
     var showAddBranch by remember { mutableStateOf(false) }
     var showAddArea by remember { mutableStateOf(false) }
     var showAddProduct by remember { mutableStateOf(false) }
+    var editingCatalogItem by remember { mutableStateOf<com.example.data.model.LoanCatalogItem?>(null) }
     var showAddDsa by remember { mutableStateOf(false) }
     var showAddGeo by remember { mutableStateOf(false) }
     var showAddMasterOption by remember { mutableStateOf(false) }
     var showUiFieldEditor by remember { mutableStateOf(false) }
+    var showFormBuilder by remember { mutableStateOf(false) }
+    var showPermissionMatrix by remember { mutableStateOf(false) }
+    var selectedMatrixRole by remember { mutableStateOf("RM") }
     var showAssignTask by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<FieldTask?>(null) }
     var showProvisionDialog by remember { mutableStateOf(false) }
@@ -528,6 +533,71 @@ fun AdminPortalScreen(
                             }
                         }
                     }
+                    if (geoCountries.isEmpty() && geoStates.isEmpty() && geoDistricts.isEmpty()) {
+                        item {
+                            FlmsCard(cornerRadius = 14.dp) {
+                                Text(
+                                    text = "No geography masters configured yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        items(geoCountries.take(8), key = { "geo_c_${it.id}" }) { country ->
+                            FlmsCard(cornerRadius = 14.dp) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("${country.name} (${country.code})", style = MaterialTheme.typography.titleSmall)
+                                    StatusPill(
+                                        text = if (country.active) "COUNTRY" else "INACTIVE",
+                                        bg = if (country.active) semantic.infoBg else semantic.warningBg,
+                                        fg = if (country.active) semantic.infoFg else semantic.warningFg
+                                    )
+                                }
+                            }
+                        }
+                        items(geoStates.take(12), key = { "geo_s_${it.id}" }) { geoState ->
+                            FlmsCard(cornerRadius = 14.dp) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("${geoState.name} (${geoState.code})", style = MaterialTheme.typography.titleSmall)
+                                    StatusPill(
+                                        text = if (geoState.active) "STATE" else "INACTIVE",
+                                        bg = if (geoState.active) semantic.successBg else semantic.warningBg,
+                                        fg = if (geoState.active) semantic.successFg else semantic.warningFg
+                                    )
+                                }
+                            }
+                        }
+                        items(geoDistricts.take(12), key = { "geo_d_${it.id}" }) { district ->
+                            FlmsCard(cornerRadius = 14.dp) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(district.name, style = MaterialTheme.typography.titleSmall)
+                                        if (district.stateName.isNotBlank()) {
+                                            Text(district.stateName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    StatusPill(
+                                        text = if (district.active) "DISTRICT" else "INACTIVE",
+                                        bg = semantic.skyBg,
+                                        fg = semantic.skyFg
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     item {
                         Row(
@@ -568,10 +638,39 @@ fun AdminPortalScreen(
                             }
                         }
                     }
-                    items(loanCatalog, key = { it.id }) { item ->
-                        FlmsCard(cornerRadius = 14.dp) {
-                            Text("${item.product} (${item.productCode})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text("${item.productType} · ${item.productCategory} · ${item.purpose} / ${item.subPurpose}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    items(loanCatalog.sortedBy { it.displayOrder }, key = { it.id }) { item ->
+                        FlmsCard(
+                            onClick = if (effectivePermissions.canManageProducts) ({
+                                editingCatalogItem = item
+                                showAddProduct = true
+                            }) else null,
+                            cornerRadius = 14.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${item.product} (${item.productCode})" + if (item.scheme.isNotBlank()) " · ${item.scheme}" else "",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (effectivePermissions.canManageProducts) {
+                                    Text("Edit", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                            Text(
+                                text = "${item.productType} · ${item.productCategory} · ${item.purpose} / ${item.subPurpose}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "${FlmsFormatters.formatCompactInr(item.safeMinAmount)} - ${FlmsFormatters.formatCompactInr(item.safeMaxAmount)} · ${item.minInterestRate}%-${item.maxInterestRate}% · ${item.minTenureMonths}-${item.maxTenureMonths}m",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
@@ -588,6 +687,7 @@ fun AdminPortalScreen(
                         resetRequests = passwordResetRequests,
                         permissionCatalog = permissionCatalog,
                         uiFieldConfigs = uiFieldConfigs,
+                        formSchemaFieldsCount = formSchema?.fields?.size ?: 0,
                         onOpenProvisionDialog = { showProvisionDialog = true },
                         onResolveReset = { req, status ->
                             adminViewModel.resolvePasswordResetRequest(req, currentActorName, status, "Processed by $currentActorName")
@@ -598,7 +698,9 @@ fun AdminPortalScreen(
                         onToggleRolePermission = { role, key, allow ->
                             adminViewModel.setRolePermission(role, key, allow, currentActorName)
                         },
-                        onOpenUiFieldEditor = { showUiFieldEditor = true }
+                        onOpenUiFieldEditor = { showUiFieldEditor = true },
+                        onOpenPermissionMatrix = { showPermissionMatrix = true },
+                        onOpenFormBuilder = { showFormBuilder = true }
                     )
 
                     item {
@@ -608,7 +710,7 @@ fun AdminPortalScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("DSA partners (${dsaPartners.size})", style = MaterialTheme.typography.titleLarge)
-                            if (effectivePermissions.canManageProducts || isAdminAccount) {
+                            if (effectivePermissions.canManageDsa || effectivePermissions.canManageSettings || effectivePermissions.canManageProducts || isAdminAccount) {
                                 TextButton(onClick = { showAddDsa = true }) {
                                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Text("Add DSA")
@@ -724,9 +826,34 @@ fun AdminPortalScreen(
 
     if (showAddProduct) {
         AddCatalogItemDialog(
-            onDismiss = { showAddProduct = false },
-            onSave = { pType, cat, prod, code, purp, sub ->
-                adminViewModel.upsertLoanCatalogItem(pType, cat, prod, code, purp, sub) { showAddProduct = false }
+            existingItem = editingCatalogItem,
+            onDismiss = {
+                showAddProduct = false
+                editingCatalogItem = null
+            },
+            onSave = { form ->
+                adminViewModel.upsertLoanCatalogItem(
+                    productType = form.productType,
+                    productCategory = form.productCategory,
+                    product = form.product,
+                    productCode = form.productCode,
+                    purpose = form.purpose,
+                    subPurpose = form.subPurpose,
+                    itemId = form.itemId,
+                    scheme = form.scheme,
+                    minLoanAmount = form.minLoanAmount,
+                    maxLoanAmount = form.maxLoanAmount,
+                    minInterestRate = form.minInterestRate,
+                    maxInterestRate = form.maxInterestRate,
+                    minTenureMonths = form.minTenureMonths,
+                    maxTenureMonths = form.maxTenureMonths,
+                    displayOrder = form.displayOrder,
+                    applicableRoles = form.applicableRoles,
+                    applicableBranches = form.applicableBranches
+                ) {
+                    showAddProduct = false
+                    editingCatalogItem = null
+                }
             }
         )
     }
@@ -768,6 +895,37 @@ fun AdminPortalScreen(
             onSave = { tType, tId, key, rule ->
                 adminViewModel.upsertUiFieldRule(tType, tId, key, rule) { showUiFieldEditor = false }
             }
+        )
+    }
+
+    if (showFormBuilder) {
+        FormSchemaBuilderDialog(
+            formSchema = formSchema,
+            onDismiss = { showFormBuilder = false },
+            onPublish = { fields, nextVersion ->
+                adminViewModel.saveFormSchema(fields, nextVersion, currentActorName) {
+                    showFormBuilder = false
+                }
+            }
+        )
+    }
+
+    if (showPermissionMatrix) {
+        val rolePerms by remember(selectedMatrixRole) {
+            adminViewModel.observeRolePermissions(selectedMatrixRole)
+        }.collectAsStateWithLifecycle(initialValue = emptyMap())
+        RolePermissionMatrixDialog(
+            selectedRole = selectedMatrixRole,
+            onSelectRole = { selectedMatrixRole = it },
+            permissionCatalog = permissionCatalog,
+            rolePermissions = rolePerms,
+            onToggleRolePermission = { role, key, allow ->
+                adminViewModel.setRolePermission(role, key, allow, currentActorName)
+            },
+            onToggleFeatureKillSwitch = { key, enabled ->
+                adminViewModel.toggleFeatureKillSwitch(key, enabled, currentActorName)
+            },
+            onDismiss = { showPermissionMatrix = false }
         )
     }
 

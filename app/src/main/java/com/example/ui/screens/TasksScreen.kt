@@ -51,8 +51,14 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.app.DatePickerDialog
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.local.OfflineLeadEntity
+import com.example.data.local.OfflineTaskEntity
 import com.example.data.model.FieldTask
+import com.example.data.model.Lead
 import com.example.data.model.TaskHistoryEntry
 import com.example.data.model.TaskPriority
 import com.example.data.model.TaskProgressStatus
@@ -88,15 +94,29 @@ private enum class PriorityFilter(val label: String, val priority: TaskPriority?
     LOW("Low", TaskPriority.LOW)
 }
 
+private enum class TaskCategoryFilter(val label: String) {
+    ALL("All"),
+    CALLS("Calls"),
+    VISITS("Visits"),
+    DOCS("Docs"),
+    KYC("KYC"),
+    OVERDUE("Overdue")
+}
+
 @Composable
 fun TasksScreen(
     tasksState: UiState<List<FieldTask>>,
     offlineLeads: List<OfflineLeadEntity>,
+    offlineTasks: List<OfflineTaskEntity> = emptyList(),
+    availableLeads: List<Lead> = emptyList(),
     canCreateTask: Boolean = true,
     canEditTask: Boolean = true,
     onToggleTask: (FieldTask) -> Unit,
     onUpdateTaskProgress: (FieldTask, TaskProgressStatus, String) -> Unit = { _, _, _ -> },
     onCreateTask: (String, String, TaskType, TaskPriority, Timestamp, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _ -> },
+    onCreateTaskWithLead: ((String, String, TaskType, TaskPriority, Timestamp, String, Lead?, () -> Unit) -> Unit)? = null,
+    onRescheduleTask: (FieldTask, Timestamp, String, Boolean, String, () -> Unit) -> Unit = { _, _, _, _, _, d -> d() },
+    onDeleteOfflineTask: (String) -> Unit = {},
     observeTaskHistory: (String) -> Flow<List<TaskHistoryEntry>> = { flowOf(emptyList()) },
     onRetrySync: () -> Unit,
     onOpenLead: (String) -> Unit,
@@ -105,13 +125,26 @@ fun TasksScreen(
     val semantic = LocalFlmsColors.current
     var selectedTab by rememberSaveable { mutableStateOf(TasksTab.TODAY) }
     var priorityFilter by rememberSaveable { mutableStateOf(PriorityFilter.ALL) }
+    var categoryFilter by rememberSaveable { mutableStateOf(TaskCategoryFilter.ALL) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var inspectingTask by remember { mutableStateOf<FieldTask?>(null) }
 
     val allTasks = (tasksState as? UiState.Success)?.data.orEmpty()
-    val filteredTasks = remember(allTasks, priorityFilter) {
-        val targetPriority = priorityFilter.priority ?: return@remember allTasks
-        allTasks.filter { TaskPriority.fromCode(it.priority) == targetPriority }
+    val filteredTasks = remember(allTasks, priorityFilter, categoryFilter) {
+        val targetPriority = priorityFilter.priority
+        allTasks.filter { task ->
+            val prioOk = targetPriority == null || TaskPriority.fromCode(task.priority) == targetPriority
+            val tType = TaskType.fromCode(task.taskType)
+            val catOk = when (categoryFilter) {
+                TaskCategoryFilter.ALL -> true
+                TaskCategoryFilter.CALLS -> tType == TaskType.CALL
+                TaskCategoryFilter.VISITS -> tType == TaskType.VISIT
+                TaskCategoryFilter.DOCS -> tType == TaskType.DOCS
+                TaskCategoryFilter.KYC -> tType == TaskType.KYC
+                TaskCategoryFilter.OVERDUE -> task.isOverdue()
+            }
+            prioOk && catOk
+        }
     }
 
     val startOfToday = remember {
@@ -125,6 +158,7 @@ fun TasksScreen(
     val endOfToday = remember { startOfToday + 24L * 60L * 60L * 1000L - 1L }
 
     val openTasksCount = allTasks.count { !it.completed && it.resolvedStatus != TaskProgressStatus.COMPLETED } +
+        offlineTasks.size +
         if (offlineLeads.isNotEmpty()) 1 else 0
     val doneTodayCount = allTasks.count { task ->
         if (!task.completed && task.resolvedStatus != TaskProgressStatus.COMPLETED) return@count false
@@ -268,6 +302,39 @@ fun TasksScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        TaskCategoryFilter.entries.forEach { cf ->
+                            val selected = cf == categoryFilter
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { categoryFilter = cf }
+                                    .testTag("task_category_filter_${cf.name.lowercase()}"),
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else semantic.cardBorder
+                                )
+                            ) {
+                                Text(
+                                    text = cf.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         PriorityFilter.entries.forEach { pf ->
                             val selected = pf == priorityFilter
                             Surface(
@@ -295,6 +362,57 @@ fun TasksScreen(
 
                 when (selectedTab) {
                     TasksTab.TODAY -> {
+                        if (offlineTasks.isNotEmpty()) {
+                            item {
+                                FlmsCard(cornerRadius = 20.dp) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Queued Offline Tasks (${offlineTasks.size})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = semantic.warningFg,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        TextButton(onClick = onRetrySync) { Text("Sync") }
+                                    }
+                                    offlineTasks.forEachIndexed { idx, qTask ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(qTask.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                                Text(
+                                                    text = listOfNotNull(
+                                                        qTask.dueLabel.takeIf { it.isNotBlank() },
+                                                        qTask.leadNumber.ifBlank { qTask.customerName }.takeIf { it.isNotBlank() },
+                                                        "Pending sync"
+                                                    ).joinToString(" · "),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            StatusPill(text = "QUEUED", bg = semantic.warningBg, fg = semantic.warningFg)
+                                            TextButton(
+                                                onClick = { onDeleteOfflineTask(qTask.localId) },
+                                                modifier = Modifier.testTag("tasks_delete_offline_${qTask.localId}")
+                                            ) {
+                                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete queued task", tint = semantic.dangerFg, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        if (idx < offlineTasks.lastIndex) {
+                                            HorizontalDivider(color = semantic.cardBorder)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (overdueTasks.isNotEmpty()) {
                             item {
                                 TaskGroupCard(
@@ -335,7 +453,7 @@ fun TasksScreen(
                                     onOpenLead = onOpenLead
                                 )
                             }
-                        } else if (overdueTasks.isEmpty()) {
+                        } else if (overdueTasks.isEmpty() && offlineTasks.isEmpty()) {
                             item {
                                 FlmsEmptyState(
                                     icon = Icons.Outlined.TaskAlt,
@@ -408,10 +526,14 @@ fun TasksScreen(
 
     if (showCreateDialog) {
         CreateSelfTaskDialog(
+            availableLeads = availableLeads,
             onDismiss = { showCreateDialog = false },
-            onSubmit = { title, desc, type, priority, dueTs, dueLabel ->
-                onCreateTask(title, desc, type, priority, dueTs, dueLabel) {
-                    showCreateDialog = false
+            onSubmit = { title, desc, type, priority, dueTs, dueLabel, linkedLead ->
+                val done: () -> Unit = { showCreateDialog = false }
+                if (onCreateTaskWithLead != null) {
+                    onCreateTaskWithLead(title, desc, type, priority, dueTs, dueLabel, linkedLead, done)
+                } else {
+                    onCreateTask(title, desc, type, priority, dueTs, dueLabel, done)
                 }
             }
         )
@@ -428,6 +550,11 @@ fun TasksScreen(
             onUpdateStatus = { newStatus, note ->
                 onUpdateTaskProgress(task, newStatus, note)
                 inspectingTask = null
+            },
+            onReschedule = { dueTs, dueLabel, isSnooze, reason ->
+                onRescheduleTask(task, dueTs, dueLabel, isSnooze, reason) {
+                    inspectingTask = null
+                }
             },
             onOpenLead = { leadId ->
                 inspectingTask = null
@@ -675,13 +802,15 @@ private fun TaskGroupCard(
 
 @Composable
 private fun CreateSelfTaskDialog(
+    availableLeads: List<Lead> = emptyList(),
     onDismiss: () -> Unit,
-    onSubmit: (String, String, TaskType, TaskPriority, Timestamp, String) -> Unit
+    onSubmit: (String, String, TaskType, TaskPriority, Timestamp, String, Lead?) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var taskType by remember { mutableStateOf(TaskType.GENERAL) }
     var priority by remember { mutableStateOf(TaskPriority.MEDIUM) }
+    var selectedLead by remember { mutableStateOf<Lead?>(null) }
     val slotOptions = remember {
         listOf(
             "In 2 hours" to 2L,
@@ -717,6 +846,19 @@ private fun CreateSelfTaskDialog(
                     placeholder = "Details, checklist, or customer notes",
                     testTag = "create_task_desc_input"
                 )
+                if (availableLeads.isNotEmpty()) {
+                    FlmsDropdownField(
+                        label = "Link to lead (optional)",
+                        selectedValue = selectedLead?.let { "${it.leadNumber} · ${it.customerName}" } ?: "General / No Lead",
+                        placeholder = "General / No Lead",
+                        options = listOf("General / No Lead") + availableLeads.take(30).map { "${it.leadNumber} · ${it.customerName}" },
+                        onOptionSelected = { label ->
+                            selectedLead = if (label == "General / No Lead") null
+                            else availableLeads.firstOrNull { "${it.leadNumber} · ${it.customerName}" == label }
+                        },
+                        testTag = "create_task_lead_dropdown"
+                    )
+                }
                 FlmsDropdownField(
                     label = "Task type",
                     selectedValue = taskType.label,
@@ -757,7 +899,7 @@ private fun CreateSelfTaskDialog(
                         err = "Enter a task title (min 3 characters)"
                     } else {
                         val dueTs = Timestamp(Date(System.currentTimeMillis() + selectedSlot.second * 3600L * 1000L))
-                        onSubmit(trimmed, description.trim(), taskType, priority, dueTs, selectedSlot.first)
+                        onSubmit(trimmed, description.trim(), taskType, priority, dueTs, selectedSlot.first, selectedLead)
                     }
                 },
                 modifier = Modifier.testTag("confirm_create_task_button")
@@ -778,11 +920,22 @@ private fun TaskDetailHistoryDialog(
     canEditTask: Boolean,
     onDismiss: () -> Unit,
     onUpdateStatus: (TaskProgressStatus, String) -> Unit,
+    onReschedule: (Timestamp, String, Boolean, String) -> Unit,
     onOpenLead: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val semantic = LocalFlmsColors.current
     val fmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
     var note by remember { mutableStateOf("") }
+    var scheduleReason by remember { mutableStateOf("") }
+    val slotOptions = remember {
+        listOf(
+            "+2h" to 2L,
+            "Tomorrow 11 AM" to 24L,
+            "+3 days" to 72L
+        )
+    }
+    var customRescheduleDateMs by remember { mutableStateOf<Long?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -852,6 +1005,61 @@ private fun TaskDetailHistoryDialog(
                                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
                                 )
                             }
+                        }
+                    }
+
+                    HorizontalDivider(color = semantic.cardBorder)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Reschedule / Snooze", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                    FlmsLabeledTextField(
+                        label = "Schedule note (optional)",
+                        value = scheduleReason,
+                        onValueChange = { scheduleReason = it },
+                        placeholder = "Customer asked to call back tomorrow"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        slotOptions.forEach { (slotLabel, hours) ->
+                            TextButton(
+                                onClick = {
+                                    val ts = Timestamp(Date(System.currentTimeMillis() + hours * 3600L * 1000L))
+                                    onReschedule(ts, slotLabel, hours <= 2L, scheduleReason.trim())
+                                },
+                                modifier = Modifier.testTag("task_snooze_${hours}h")
+                            ) {
+                                Text(if (hours <= 2L) "Snooze $slotLabel" else slotLabel)
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                val cal = Calendar.getInstance()
+                                DatePickerDialog(
+                                    context,
+                                    { _, year, month, day ->
+                                        val picked = Calendar.getInstance().apply {
+                                            set(year, month, day, 11, 0, 0)
+                                        }
+                                        customRescheduleDateMs = picked.timeInMillis
+                                        val label = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(picked.time)
+                                        onReschedule(Timestamp(picked.time), label, false, scheduleReason.trim())
+                                    },
+                                    cal.get(Calendar.YEAR),
+                                    cal.get(Calendar.MONTH),
+                                    cal.get(Calendar.DAY_OF_MONTH)
+                                ).apply {
+                                    datePicker.minDate = System.currentTimeMillis()
+                                }.show()
+                            },
+                            modifier = Modifier.testTag("task_reschedule_picker_button")
+                        ) {
+                            Text("Pick Date")
                         }
                     }
                 }

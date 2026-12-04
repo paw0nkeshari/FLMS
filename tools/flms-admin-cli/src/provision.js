@@ -25,7 +25,11 @@ export async function executeProvisioning({
   department = 'Field Sales',
   reportsTo = 'Branch Manager',
   monthlyTarget = 20,
+  monthlyVolumeTarget = 5000000,
+  tempPassword: requestedTempPassword = '',
+  tempPasswordExpiryHours = 24,
   dryRun = false,
+  suppressSecretStdout = false,
   operationId: customOperationId = ''
 }) {
   const operationId =
@@ -135,7 +139,29 @@ export async function executeProvisioning({
   });
   reservationAcquired = true;
 
-  const tempPassword = generateSecureTempPassword(14);
+  const expiryHoursNum = Number(tempPasswordExpiryHours);
+  const clampedExpiryHours = Number.isFinite(expiryHoursNum)
+    ? Math.min(168, Math.max(1, Math.round(expiryHoursNum)))
+    : 24;
+
+  let tempPassword = '';
+  if (requestedTempPassword && String(requestedTempPassword).trim().length > 0) {
+    const candidate = String(requestedTempPassword);
+    if (
+      candidate.length < 10 ||
+      !/[A-Z]/.test(candidate) ||
+      !/[a-z]/.test(candidate) ||
+      !/[0-9]/.test(candidate) ||
+      !/[^A-Za-z0-9]/.test(candidate)
+    ) {
+      throw new Error(
+        'Custom temporary password must be at least 10 characters with uppercase, lowercase, digit, and special character.'
+      );
+    }
+    tempPassword = candidate;
+  } else {
+    tempPassword = generateSecureTempPassword(14);
+  }
   let newUid = '';
 
   try {
@@ -156,7 +182,7 @@ export async function executeProvisioning({
       throw new Error('SIMULATED_FIRESTORE_WRITE_FAILURE');
     }
     const empCode = `FLMS-${normId.toUpperCase().slice(0, 10)}`;
-    const expiresAt = new Date(Date.now() + 24 * 3600 * 1000);
+    const expiresAt = new Date(Date.now() + clampedExpiryHours * 3600 * 1000);
 
     const profilePayload = {
       userId: newUid,
@@ -179,8 +205,8 @@ export async function executeProvisioning({
       tempPasswordUsed: false,
       tempPasswordIssuedAt: FieldValue.serverTimestamp(),
       tempPasswordExpiresAt: expiresAt,
-      monthlyTarget: Number(monthlyTarget || 20),
-      monthlyVolumeTarget: 5000000,
+      monthlyTarget: Math.max(0, Number(monthlyTarget || 20)),
+      monthlyVolumeTarget: Math.max(0, Number(monthlyVolumeTarget || 5000000)),
       biometricEnabled: false,
       notificationsEnabled: true,
       darkThemeEnabled: false,
@@ -229,23 +255,34 @@ export async function executeProvisioning({
     });
     const auditRecorded = Boolean(auditResult.localRecorded && auditResult.firestoreRecorded);
 
-    console.log('\n========================================');
-    console.log('EMPLOYEE PROVISIONING SUCCESSFUL');
-    console.log(`Login ID:           ${normId}`);
-    console.log(`Synthetic Email:    ${authEmail}`);
-    console.log(`Assigned UID:       ${newUid}`);
-    console.log(`Temporary Password: ${tempPassword}`);
-    console.log(
-      'IMPORTANT: Provide this temporary password securely to the employee. It will not be shown again.'
-    );
-    console.log('========================================\n');
+    if (!suppressSecretStdout) {
+      console.log('\n========================================');
+      console.log('EMPLOYEE PROVISIONING SUCCESSFUL');
+      console.log(`Login ID:           ${normId}`);
+      console.log(`Synthetic Email:    ${authEmail}`);
+      console.log(`Assigned UID:       ${newUid}`);
+      console.log(`Temporary Password: ${tempPassword}`);
+      console.log(
+        'IMPORTANT: Provide this temporary password securely to the employee. It will not be shown again.'
+      );
+      console.log('========================================\n');
+    } else {
+      console.log(
+        `[SUCCESS] Employee "${normId}" (UID: ${newUid}) provisioned via Local Admin Bridge (Operation ID: ${operationId}).`
+      );
+    }
 
     return {
       success: true,
       operationId,
       loginId: normId,
+      authEmail,
       uid: newUid,
+      role: cleanRole,
+      branchId,
+      branchName: resolvedBranchName,
       tempPassword,
+      tempPasswordExpiresAtIso: expiresAt.toISOString(),
       auditRecorded
     };
   } catch (err) {

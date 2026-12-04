@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.example.R
 import com.example.data.firebase.FlmsAuditLogger
+import com.example.data.firebase.FlmsErrorMapper
 import com.example.data.preferences.UserPreferencesRepository
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -149,22 +150,7 @@ object AuthHelper {
     }
 
     fun formatAuthError(err: Throwable, fallback: String = "Authentication failed"): String {
-        return when (err) {
-            is FirebaseTooManyRequestsException ->
-                "Too many failed attempts. Firebase temporarily locked sign-in; wait a few minutes or contact an Administrator."
-            is FirebaseAuthRecentLoginRequiredException ->
-                "Security check: reauthenticate with your current password before updating credentials."
-            is FirebaseAuthInvalidCredentialsException ->
-                "Invalid Login ID / Work Email or password. Check your credentials and try again."
-            is FirebaseAuthException -> when (err.errorCode) {
-                "ERROR_OPERATION_NOT_ALLOWED" ->
-                    "Email/Password provider is not enabled yet in Firebase Console > Authentication > Sign-in method."
-                "ERROR_EMAIL_ALREADY_IN_USE" ->
-                    "An authentication account with this Login ID / email already exists."
-                else -> err.localizedMessage ?: fallback
-            }
-            else -> err.localizedMessage ?: fallback
-        }
+        return FlmsErrorMapper.toUserMessage(err, fallback)
     }
 
     suspend fun logAuthEvent(
@@ -426,7 +412,7 @@ object AuthHelper {
         temporaryPasswordInput: String = "",
         tempPasswordExpiryHours: Long = 24L
     ): Result<AdminProvisionResult> {
-        return Result.failure(IllegalStateException("Client-side employee provisioning has been deprecated for security. Please use the secure Local Admin CLI (npx flms-admin provision)."))
+        return Result.failure(IllegalStateException("Client-side employee provisioning is disabled. Use the Local Admin CLI (npx flms-admin provision) or the Admin Panel Local Bridge."))
     }
 
     fun signOut(
@@ -588,7 +574,7 @@ object AuthHelper {
                                 }.onSuccess {
                                     onResult(Result.success(Unit))
                                 }.onFailure { err ->
-                                    onResult(Result.failure(err))
+                                    onResult(Result.failure(IllegalStateException(formatAuthError(err, "Failed to seal biometric credentials."))))
                                 }
                             }
                         }
@@ -677,7 +663,7 @@ object AuthHelper {
                                 plainBytes.fill(0)
                                 text
                             }.getOrElse { err ->
-                                onError(err.localizedMessage ?: "Failed to unseal biometric credentials.")
+                                onError(formatAuthError(err, "Failed to unseal biometric credentials."))
                                 return@launch
                             }
                             val split = decrypted.split("\n", limit = 2)
@@ -691,7 +677,7 @@ object AuthHelper {
                             signInRes.onSuccess { resolved ->
                                 onPasswordSignInSucceeded(resolved)
                             }.onFailure { err ->
-                                onError(err.localizedMessage ?: "Biometric credential sign-in failed.")
+                                onError(formatAuthError(err, "Biometric credential sign-in failed."))
                             }
                         }
                     }

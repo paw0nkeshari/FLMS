@@ -24,7 +24,8 @@ import {
   esc,
   fmtInr,
   fmtTs,
-  formatFirebaseError
+  formatFirebaseError,
+  slugifyMasterId
 } from "../../shared/flms-config.js";
 import {
   changePasswordWithReauth,
@@ -1232,10 +1233,6 @@ export function renderSettingsModule(container, state, db, toast, openModal) {
     const ms = resolveTimestampMs(l.mediaDeleteAfter);
     return ms !== null && ms <= Date.now() && !l.legalHold && !l.appealActive;
   }).length;
-  const dsaSearch = (state.filters.dsaSearch || "").toLowerCase();
-  const filteredDsas = dsas.filter(
-    (d) => !dsaSearch || (d.name || "").toLowerCase().includes(dsaSearch) || (d.dsaCode || "").toLowerCase().includes(dsaSearch)
-  );
 
   container.innerHTML = `
     <div class="panel-card">
@@ -1473,53 +1470,7 @@ export function renderSettingsModule(container, state, db, toast, openModal) {
           </table>
         </div>
       `
-          : `
-        <div class="toolbar">
-          <input id="dsaSearchInput" class="input" placeholder="Search DSA code or partner name..." value="${esc(state.filters.dsaSearch || "")}" />
-          ${canManage ? `<button id="btnNewDsaModal" class="btn btn-orange btn-sm">+ Add DSA Partner</button>` : ""}
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Code &amp; Partner</th><th>Mobile</th><th>Branch</th><th>Commission %</th><th>Leads</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>
-              ${
-                filteredDsas
-                  .map((d) => {
-                    const usage = leads.filter((l) => l.dsaId === d.id || l.dsaId === d.dsaCode).length;
-                    const stBadge = d.archived ? "ARCHIVED" : d.active ? "ACTIVE" : "INACTIVE";
-                    const stText = d.archived ? "ARCHIVED" : d.active ? "ACTIVE" : "DISABLED";
-                    return `
-                  <tr>
-                    <td><strong>${esc(d.dsaCode)}</strong><br>${esc(d.name)}</td>
-                    <td>${esc(d.mobile)}</td>
-                    <td>${esc(d.branchName)}</td>
-                    <td>${d.commissionRatePercent}%</td>
-                    <td>${usage}</td>
-                    <td><span class="badge ${stBadge}">${stText}</span></td>
-                    <td style="white-space:nowrap;">
-                      ${
-                        canManage
-                          ? `
-                        <button class="btn btn-outline btn-sm btn-edit-dsa" data-id="${esc(d.id)}">Edit</button>
-                        ${
-                          !d.archived
-                            ? `<button class="btn ${d.active ? "btn-warn" : "btn-success"} btn-sm btn-tog-dsa" data-id="${esc(d.id)}" data-active="${!d.active}">${d.active ? "Disable" : "Enable"}</button>
-                               <button class="btn btn-outline btn-sm btn-arch-dsa" data-id="${esc(d.id)}" data-arch="true">Archive</button>`
-                            : `<button class="btn btn-success btn-sm btn-arch-dsa" data-id="${esc(d.id)}" data-arch="false">Restore</button>`
-                        }
-                        ${state.isAdmin ? `<button class="btn btn-danger btn-sm btn-del-dsa" data-id="${esc(d.id)}">Delete</button>` : ""}
-                      `
-                          : "Read-only"
-                      }
-                    </td>
-                  </tr>`;
-                  })
-                  .join("") || `<tr><td colspan="7"><div class="empty-state">No DSA partners configured.</div></td></tr>`
-              }
-            </tbody>
-          </table>
-        </div>
-      `
+          : buildDsaTableSectionHtml(state)
       }
     </div>
   `;
@@ -1826,27 +1777,208 @@ export function renderSettingsModule(container, state, db, toast, openModal) {
     });
   });
 
-  // DSA Handlers
+  bindDsaSectionHandlers(container, state, db, toast, openModal, () => renderSettingsModule(container, state, db, toast, openModal));
+}
+
+function getFilteredDsas(state) {
+  const dsas = state.dsas || [];
+  const q = String(state.filters.dsaSearch || "").trim().toLowerCase();
+  const brFilter = state.filters.dsaBranch || "ALL";
+  const stFilter = state.filters.dsaStatus || "ALL";
+
+  return dsas.filter((d) => {
+    const matchText =
+      !q ||
+      (d.name || "").toLowerCase().includes(q) ||
+      (d.dsaCode || "").toLowerCase().includes(q) ||
+      (d.mobile || "").toLowerCase().includes(q) ||
+      (d.branchName || "").toLowerCase().includes(q);
+    const matchBranch = brFilter === "ALL" || d.branchId === brFilter;
+    const statusKey = d.archived ? "ARCHIVED" : d.active !== false ? "ACTIVE" : "DISABLED";
+    const matchStatus = stFilter === "ALL" || statusKey === stFilter;
+    return matchText && matchBranch && matchStatus;
+  });
+}
+
+function buildDsaTableSectionHtml(state) {
+  const canManage =
+    state.isAdmin ||
+    canPerm(state, "dsa.manage", "edit").allowed ||
+    canPerm(state, "settings.manage", "edit").allowed;
+  const dsas = state.dsas || [];
+  const branches = state.branches || [];
+  const leads = state.leads || [];
+  const filteredDsas = getFilteredDsas(state);
+  const brFilter = state.filters.dsaBranch || "ALL";
+  const stFilter = state.filters.dsaStatus || "ALL";
+
+  return `
+    <div class="toolbar">
+      <input id="dsaSearchInput" class="input" placeholder="Search DSA code, partner, mobile, or branch..." value="${esc(state.filters.dsaSearch || "")}" />
+      <select id="dsaBranchFilter">
+        <option value="ALL" ${brFilter === "ALL" ? "selected" : ""}>All Branches (${branches.length})</option>
+        ${branches.map((b) => `<option value="${esc(b.id)}" ${brFilter === b.id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}
+      </select>
+      <select id="dsaStatusFilter">
+        <option value="ALL" ${stFilter === "ALL" ? "selected" : ""}>All Statuses (${dsas.length})</option>
+        <option value="ACTIVE" ${stFilter === "ACTIVE" ? "selected" : ""}>Active Only</option>
+        <option value="DISABLED" ${stFilter === "DISABLED" ? "selected" : ""}>Disabled</option>
+        <option value="ARCHIVED" ${stFilter === "ARCHIVED" ? "selected" : ""}>Archived</option>
+      </select>
+      ${canManage ? `<button id="btnNewDsaModal" class="btn btn-orange btn-sm">+ Add DSA Partner</button>` : ""}
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Code &amp; Partner</th><th>Mobile</th><th>Branch</th><th>Commission %</th><th>Leads</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${
+            filteredDsas
+              .map((d) => {
+                const usage = leads.filter((l) => l.dsaId === d.id || l.dsaId === d.dsaCode).length;
+                const stBadge = d.archived ? "ARCHIVED" : d.active !== false ? "ACTIVE" : "INACTIVE";
+                const stText = d.archived ? "ARCHIVED" : d.active !== false ? "ACTIVE" : "DISABLED";
+                return `
+              <tr>
+                <td><strong>${esc(d.dsaCode)}</strong><br>${esc(d.name)}</td>
+                <td>${esc(d.mobile)}</td>
+                <td>${esc(d.branchName)}</td>
+                <td>${Number(d.commissionRatePercent ?? 0)}%</td>
+                <td>${usage}</td>
+                <td><span class="badge ${stBadge}">${stText}</span></td>
+                <td style="white-space:nowrap;">
+                  <button class="btn btn-outline btn-sm btn-view-dsa" data-id="${esc(d.id)}">View</button>
+                  ${
+                    canManage
+                      ? `
+                    <button class="btn btn-outline btn-sm btn-edit-dsa" data-id="${esc(d.id)}">Edit</button>
+                    ${
+                      !d.archived
+                        ? `<button class="btn ${d.active !== false ? "btn-warn" : "btn-success"} btn-sm btn-tog-dsa" data-id="${esc(d.id)}" data-active="${d.active === false}">${d.active !== false ? "Disable" : "Enable"}</button>
+                           <button class="btn btn-outline btn-sm btn-arch-dsa" data-id="${esc(d.id)}" data-arch="true">Archive</button>`
+                        : `<button class="btn btn-success btn-sm btn-arch-dsa" data-id="${esc(d.id)}" data-arch="false">Restore</button>`
+                    }
+                    ${state.isAdmin ? `<button class="btn btn-danger btn-sm btn-del-dsa" data-id="${esc(d.id)}">Delete</button>` : ""}
+                  `
+                      : ""
+                  }
+                </td>
+              </tr>`;
+              })
+              .join("") || `<tr><td colspan="7"><div class="empty-state">No matching DSA partners found.</div></td></tr>`
+          }
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+export function renderDsaPartnersModule(container, state, db, toast, openModal) {
+  const dsas = state.dsas || [];
+  const leads = state.leads || [];
+  const activeCount = dsas.filter((d) => !d.archived && d.active !== false).length;
+  const archivedCount = dsas.filter((d) => d.archived).length;
+  const disabledCount = dsas.filter((d) => !d.archived && d.active === false).length;
+  const dsaLinkedLeads = leads.filter((l) => l.dsaId && dsas.some((d) => d.id === l.dsaId || d.dsaCode === l.dsaId)).length;
+
+  container.innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">Total DSA Partners</div><div class="kpi-val">${dsas.length}</div><div class="kpi-sub">${activeCount} active channel partners</div></div>
+      <div class="kpi-card"><div class="kpi-label">Disabled / Archived</div><div class="kpi-val">${disabledCount + archivedCount}</div><div class="kpi-sub">${disabledCount} disabled · ${archivedCount} archived</div></div>
+      <div class="kpi-card"><div class="kpi-label">DSA-Sourced Leads</div><div class="kpi-val">${dsaLinkedLeads}</div><div class="kpi-sub">Attributed across active branches</div></div>
+    </div>
+
+    <div class="panel-card">
+      <div class="panel-header">
+        <div>
+          <h3>DSA Partner Directory &amp; Governance</h3>
+          <p class="help-text">Onboard Direct Selling Agents, manage branch mapping and commission rates, and inspect attributed lead pipelines.</p>
+        </div>
+      </div>
+      ${buildDsaTableSectionHtml(state)}
+    </div>
+  `;
+
+  bindDsaSectionHandlers(container, state, db, toast, openModal, () => renderDsaPartnersModule(container, state, db, toast, openModal));
+}
+
+function bindDsaSectionHandlers(container, state, db, toast, openModal, onRerender) {
+  const dsas = state.dsas || [];
+  const branches = state.branches || [];
+  const leads = state.leads || [];
+
   container.querySelector("#dsaSearchInput")?.addEventListener("input", (e) => {
     state.filters.dsaSearch = e.target.value;
-    renderSettingsModule(container, state, db, toast, openModal);
+    onRerender();
+  });
+  container.querySelector("#dsaBranchFilter")?.addEventListener("change", (e) => {
+    state.filters.dsaBranch = e.target.value;
+    onRerender();
+  });
+  container.querySelector("#dsaStatusFilter")?.addEventListener("change", (e) => {
+    state.filters.dsaStatus = e.target.value;
+    onRerender();
+  });
+
+  container.querySelectorAll(".btn-view-dsa").forEach((b) => {
+    b.addEventListener("click", () => {
+      const d = dsas.find((x) => x.id === b.dataset.id);
+      if (!d) return;
+      const dsaLeads = leads.filter((l) => l.dsaId === d.id || l.dsaId === d.dsaCode);
+      const stText = d.archived ? "ARCHIVED" : d.active !== false ? "ACTIVE" : "DISABLED";
+      const stBadge = d.archived ? "ARCHIVED" : d.active !== false ? "ACTIVE" : "INACTIVE";
+      openModal(
+        `DSA Partner Details — ${d.dsaCode}`,
+        `
+        <div class="grid-2" style="gap:12px;font-size:13px;margin-bottom:14px;">
+          <div><label class="field-label">DSA Code</label><strong>${esc(d.dsaCode)}</strong></div>
+          <div><label class="field-label">Partner / Firm Name</label><strong>${esc(d.name)}</strong></div>
+          <div><label class="field-label">Contact Mobile</label>${esc(d.mobile)}</div>
+          <div><label class="field-label">Assigned Branch</label>${esc(d.branchName || "Unassigned")}</div>
+          <div><label class="field-label">Commission Rate</label>${Number(d.commissionRatePercent ?? 0)}%</div>
+          <div><label class="field-label">Lifecycle Status</label><span class="badge ${stBadge}">${stText}</span></div>
+          <div><label class="field-label">Linked Leads</label><strong>${dsaLeads.length}</strong></div>
+          <div><label class="field-label">Last Updated</label>${fmtTs(d.updatedAt || d.createdAt)}</div>
+        </div>
+        <h4 style="margin-bottom:8px;">Recent Attributed Leads (${dsaLeads.length})</h4>
+        <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+          <table>
+            <thead><tr><th>Lead #</th><th>Customer</th><th>Loan Amount</th><th>Status</th><th>Updated</th></tr></thead>
+            <tbody>
+              ${
+                dsaLeads
+                  .slice(0, 15)
+                  .map((l) => `<tr><td><strong>${esc(l.leadNumber || l.id)}</strong></td><td>${esc(l.customerName)}</td><td>${fmtInr(l.loanAmount)}</td><td><span class="badge ${esc(l.status || "OPEN")}">${esc(l.status || "OPEN")}</span></td><td>${fmtTs(l.updatedAt || l.createdAt)}</td></tr>`)
+                  .join("") || `<tr><td colspan="5"><div class="empty-state">No leads sourced by this DSA yet.</div></td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+        `
+      );
+    });
   });
 
   const openDsaModal = (existing = null) => {
     const isEdit = Boolean(existing);
+    const activeBranches = branches.filter((b) => !b.archived && b.active !== false);
+    const selectableBranches =
+      isEdit && existing?.branchId && !activeBranches.some((b) => b.id === existing.branchId)
+        ? [...activeBranches, ...branches.filter((b) => b.id === existing.branchId)]
+        : activeBranches;
+
     openModal(
       isEdit ? `Edit DSA Partner — ${existing.name}` : "Create DSA Partner",
       `
       <div class="grid-2" style="gap:12px;">
         <div><label class="field-label">DSA Code *</label><input id="dmCode" class="input" value="${esc(existing?.dsaCode || "")}" placeholder="DSA-201" /></div>
         <div><label class="field-label">Firm / Partner Name *</label><input id="dmName" class="input" value="${esc(existing?.name || "")}" placeholder="FinEdge Partners" /></div>
-        <div><label class="field-label">Mobile (10–15 digits) *</label><input id="dmMob" class="input" value="${esc(existing?.mobile || "")}" /></div>
+        <div><label class="field-label">Mobile (10–15 digits) *</label><input id="dmMob" class="input" value="${esc(existing?.mobile || "")}" placeholder="9876543210" /></div>
         <div><label class="field-label">Branch *</label>
-          <select id="dmBr">${branches.map((b) => `<option value="${esc(b.id)}" ${existing?.branchId === b.id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>
+          <select id="dmBr">${selectableBranches.map((b) => `<option value="${esc(b.id)}" ${existing?.branchId === b.id ? "selected" : ""}>${esc(b.name)}${b.active === false || b.archived ? " (Inactive)" : ""}</option>`).join("") || `<option value="">No active branches available</option>`}</select>
         </div>
-        <div><label class="field-label">Commission % (0–20)</label><input id="dmRate" class="input" type="number" step="0.1" value="${existing?.commissionRatePercent ?? 1.5}" /></div>
+        <div><label class="field-label">Commission % (0–20)</label><input id="dmRate" class="input" type="number" step="0.1" min="0" max="20" value="${existing?.commissionRatePercent ?? 1.5}" /></div>
       </div>
-      <div style="margin-top:12px;"><label class="field-label">Audit Reason *</label><input id="dmReason" class="input" value="${isEdit ? `Updated DSA ${existing.dsaCode}` : `Onboarded new DSA partner`}" /></div>
+      <div style="margin-top:12px;"><label class="field-label">Audit Reason *</label><input id="dmReason" class="input" value="${isEdit ? `Updated DSA ${existing.dsaCode}` : "Onboarded new DSA partner"}" /></div>
       <div id="dmErr" class="error-banner hidden"></div>
       <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px;">
         <button id="btnCancelDm" type="button" class="btn btn-outline">Cancel</button>
@@ -1858,41 +1990,100 @@ export function renderSettingsModule(container, state, db, toast, openModal) {
         const btn = modalEl.querySelector("#btnSaveDm");
         const errBox = modalEl.querySelector("#dmErr");
         btn?.addEventListener("click", async () => {
+          errBox.classList.add("hidden");
           const dsaCode = modalEl.querySelector("#dmCode").value.trim().toUpperCase();
           const name = modalEl.querySelector("#dmName").value.trim();
-          const mobile = modalEl.querySelector("#dmMob").value.trim();
+          const mobile = modalEl.querySelector("#dmMob").value.replace(/\D/g, "");
           const branchId = modalEl.querySelector("#dmBr").value;
           const branchObj = branches.find((b) => b.id === branchId);
-          const commissionRatePercent = Number(modalEl.querySelector("#dmRate").value || 1.5);
+          const commissionRatePercent = Number(modalEl.querySelector("#dmRate").value);
           const reason = modalEl.querySelector("#dmReason").value.trim();
-          if (!dsaCode || !name || mobile.length < 10 || !branchObj || reason.length < 3) {
-            errBox.textContent = "Valid DSA Code, Name, Mobile, Branch, and Audit Reason are required.";
+
+          if (dsaCode.length < 2 || dsaCode.length > 32) {
+            errBox.textContent = "DSA Code must be between 2 and 32 characters.";
             errBox.classList.remove("hidden");
             return;
           }
+          if (name.length < 2 || name.length > 120) {
+            errBox.textContent = "Partner / Firm Name must be between 2 and 120 characters.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          if (mobile.length < 10 || mobile.length > 15) {
+            errBox.textContent = "Mobile number must be 10–15 digits.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          if (!branchObj || (!isEdit && (branchObj.archived || branchObj.active === false))) {
+            errBox.textContent = "Select an active branch for this DSA partner.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          if (!Number.isFinite(commissionRatePercent) || commissionRatePercent < 0 || commissionRatePercent > 20) {
+            errBox.textContent = "Commission % must be between 0 and 20.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          if (reason.length < 2) {
+            errBox.textContent = "Audit reason is required.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+
+          const duplicate = dsas.find(
+            (d) => d.id !== existing?.id && (d.dsaCode || "").trim().toUpperCase() === dsaCode
+          );
+          if (duplicate) {
+            errBox.textContent = `DSA Code "${dsaCode}" is already assigned to ${duplicate.name}.`;
+            errBox.classList.remove("hidden");
+            return;
+          }
+
           btn.disabled = true;
           btn.textContent = "Saving...";
+          let savedId = existing?.id || "";
+          const payload = {
+            dsaCode,
+            name,
+            mobile,
+            branchId: branchObj.id,
+            branchName: branchObj.name,
+            commissionRatePercent,
+            active: isEdit ? existing.active !== false : true,
+            archived: isEdit ? Boolean(existing.archived) : false,
+            updatedBy: state.user.uid,
+            updatedAt: serverTimestamp()
+          };
           try {
             if (isEdit) {
-              await updateDoc(doc(db, "dsa_partners", existing.id), {
-                dsaCode, name, mobile, branchId: branchObj.id, branchName: branchObj.name, commissionRatePercent, updatedBy: state.user.uid, updatedAt: serverTimestamp()
-              });
-              await writeAuditLog(db, { actorUid: state.user.uid, actorName: state.actorName, targetType: "DSA_PARTNER", targetId: existing.id, action: "DSA_UPDATED", reason, category: "SETTINGS" });
-              toast(`DSA ${dsaCode} updated.`);
+              await setDoc(doc(db, "dsa_partners", existing.id), payload, { merge: true });
             } else {
-              const ref = doc(collection(db, "dsa_partners"));
-              await setDoc(ref, {
-                dsaCode, name, mobile, branchId: branchObj.id, branchName: branchObj.name, commissionRatePercent, active: true, archived: false, updatedBy: state.user.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp()
-              });
-              await writeAuditLog(db, { actorUid: state.user.uid, actorName: state.actorName, targetType: "DSA_PARTNER", targetId: ref.id, action: "DSA_CREATED", reason, category: "SETTINGS" });
-              toast(`DSA ${dsaCode} created.`);
+              const candidate = slugifyMasterId("dsa", dsaCode, 64);
+              savedId = dsas.some((d) => d.id === candidate) ? `${candidate}_${Date.now().toString(36)}` : candidate;
+              await setDoc(doc(db, "dsa_partners", savedId), { ...payload, createdAt: serverTimestamp() });
             }
-            close();
           } catch (err) {
-            errBox.textContent = formatFirebaseError(err, "Unable to save DSA.");
+            errBox.textContent = formatFirebaseError(err, "Unable to save DSA partner.");
             errBox.classList.remove("hidden");
             btn.disabled = false;
             btn.textContent = isEdit ? "Save DSA" : "Create DSA";
+            return;
+          }
+
+          close();
+          try {
+            await writeAuditLog(db, {
+              actorUid: state.user.uid,
+              actorName: state.actorName,
+              targetType: "DSA_PARTNER",
+              targetId: savedId,
+              action: isEdit ? "DSA_UPDATED" : "DSA_CREATED",
+              reason,
+              category: "SETTINGS"
+            });
+            toast(`DSA ${dsaCode} ${isEdit ? "updated" : "created"}.`);
+          } catch (_) {
+            toast(`DSA ${dsaCode} saved (audit log warning).`);
           }
         });
       }
@@ -1920,9 +2111,26 @@ export function renderSettingsModule(container, state, db, toast, openModal) {
         confirmClass: next ? "btn-success" : "btn-warn",
         toast,
         onConfirm: async (reason) => {
-          await updateDoc(doc(db, "dsa_partners", d.id), { active: next, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
-          await writeAuditLog(db, { actorUid: state.user.uid, actorName: state.actorName, targetType: "DSA_PARTNER", targetId: d.id, action: next ? "DSA_ENABLED" : "DSA_DISABLED", reason, category: "SETTINGS" });
-          toast(`DSA ${d.dsaCode} ${next ? "enabled" : "disabled"}.`);
+          await updateDoc(doc(db, "dsa_partners", d.id), {
+            active: next,
+            archived: Boolean(d.archived),
+            updatedBy: state.user.uid,
+            updatedAt: serverTimestamp()
+          });
+          try {
+            await writeAuditLog(db, {
+              actorUid: state.user.uid,
+              actorName: state.actorName,
+              targetType: "DSA_PARTNER",
+              targetId: d.id,
+              action: next ? "DSA_ENABLED" : "DSA_DISABLED",
+              reason,
+              category: "SETTINGS"
+            });
+            toast(`DSA ${d.dsaCode} ${next ? "enabled" : "disabled"}.`);
+          } catch (_) {
+            toast(`DSA ${d.dsaCode} ${next ? "enabled" : "disabled"} (audit warning).`);
+          }
         }
       });
     });
@@ -1942,10 +2150,26 @@ export function renderSettingsModule(container, state, db, toast, openModal) {
         toast,
         onConfirm: async (reason) => {
           await updateDoc(doc(db, "dsa_partners", d.id), {
-            archived: arch, active: arch ? false : true, archivedBy: arch ? state.user.uid : "", updatedBy: state.user.uid, updatedAt: serverTimestamp()
+            archived: arch,
+            active: arch ? false : true,
+            archivedBy: arch ? state.user.uid : "",
+            updatedBy: state.user.uid,
+            updatedAt: serverTimestamp()
           });
-          await writeAuditLog(db, { actorUid: state.user.uid, actorName: state.actorName, targetType: "DSA_PARTNER", targetId: d.id, action: arch ? "DSA_ARCHIVED" : "DSA_RESTORED", reason, category: "SETTINGS" });
-          toast(`DSA ${d.dsaCode} ${arch ? "archived" : "restored"}.`);
+          try {
+            await writeAuditLog(db, {
+              actorUid: state.user.uid,
+              actorName: state.actorName,
+              targetType: "DSA_PARTNER",
+              targetId: d.id,
+              action: arch ? "DSA_ARCHIVED" : "DSA_RESTORED",
+              reason,
+              category: "SETTINGS"
+            });
+            toast(`DSA ${d.dsaCode} ${arch ? "archived" : "restored"}.`);
+          } catch (_) {
+            toast(`DSA ${d.dsaCode} ${arch ? "archived" : "restored"} (audit warning).`);
+          }
         }
       });
     });
@@ -1972,8 +2196,20 @@ export function renderSettingsModule(container, state, db, toast, openModal) {
         toast,
         onConfirm: async (reason) => {
           await deleteDoc(doc(db, "dsa_partners", d.id));
-          await writeAuditLog(db, { actorUid: state.user.uid, actorName: state.actorName, targetType: "DSA_PARTNER", targetId: d.id, action: "DSA_DELETED", reason, category: "SETTINGS" });
-          toast(`DSA ${d.dsaCode} deleted.`);
+          try {
+            await writeAuditLog(db, {
+              actorUid: state.user.uid,
+              actorName: state.actorName,
+              targetType: "DSA_PARTNER",
+              targetId: d.id,
+              action: "DSA_DELETED",
+              reason,
+              category: "SETTINGS"
+            });
+            toast(`DSA ${d.dsaCode} deleted.`);
+          } catch (_) {
+            toast(`DSA ${d.dsaCode} deleted (audit warning).`);
+          }
         }
       });
     });

@@ -243,6 +243,7 @@ data class EffectivePermissions(
     val canExportReports: Boolean = false,
     val canManageBranches: Boolean = false,
     val canManageGeo: Boolean = false,
+    val canManageDsa: Boolean = false,
     val canManageEmployees: Boolean = false,
     val canManageProducts: Boolean = false,
     val canManagePermissions: Boolean = false,
@@ -250,6 +251,75 @@ data class EffectivePermissions(
     val canViewAudit: Boolean = false,
     val canManageSettings: Boolean = false
 )
+
+object MasterDataValidator {
+    fun normalizeSlug(raw: String): String =
+        raw.trim()
+            .lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+
+    fun validateGeoCountry(name: String, code: String): String? {
+        val cleanName = name.trim()
+        val cleanCode = code.trim().uppercase(Locale.US)
+        if (cleanName.length !in 2..100) return "Country name must be between 2 and 100 characters."
+        if (cleanCode.length !in 2..16 || !Regex("^[A-Z0-9_-]{2,16}$").matches(cleanCode)) {
+            return "Country code must be 2 to 16 alphanumeric characters (e.g. IN, US)."
+        }
+        return null
+    }
+
+    fun validateGeoState(countryId: String, name: String, code: String): String? {
+        val cleanCountry = countryId.trim()
+        val cleanName = name.trim()
+        val cleanCode = code.trim().uppercase(Locale.US)
+        if (cleanCountry.length !in 2..80) return "Select an active parent Country."
+        if (cleanName.length !in 2..100) return "State name must be between 2 and 100 characters."
+        if (cleanCode.length !in 1..20 || !Regex("^[A-Z0-9_-]{1,20}$").matches(cleanCode)) {
+            return "State code must be 1 to 20 alphanumeric characters (e.g. MH, RJ)."
+        }
+        return null
+    }
+
+    fun validateGeoDistrict(stateId: String, name: String): String? {
+        val cleanState = stateId.trim()
+        val cleanName = name.trim()
+        if (cleanState.length !in 2..80) return "Select an active parent State first."
+        if (cleanName.length !in 2..100) return "District name must be between 2 and 100 characters."
+        return null
+    }
+
+    fun validateDsaPartner(
+        dsaCode: String,
+        name: String,
+        mobile: String,
+        branchId: String,
+        commissionPercent: Double
+    ): String? {
+        val cleanCode = dsaCode.trim().uppercase(Locale.US)
+        val cleanName = name.trim()
+        val digitsMobile = mobile.filter { it.isDigit() }
+        val cleanBranchId = branchId.trim()
+        if (cleanCode.length !in 2..32 || !Regex("^[A-Z0-9_-]{2,32}$").matches(cleanCode)) {
+            return "DSA code must be 2 to 32 characters (letters, digits, - or _)."
+        }
+        if (cleanName.length !in 2..120) return "DSA partner name must be at least 2 characters."
+        if (digitsMobile.length !in 10..15) return "Enter a valid 10 to 15 digit mobile number."
+        if (cleanBranchId.length !in 2..80) return "Select an active branch for this DSA partner."
+        if (commissionPercent.isNaN() || commissionPercent < 0.0 || commissionPercent > 20.0) {
+            return "Commission rate must be between 0% and 20%."
+        }
+        return null
+    }
+
+    fun validateBranch(name: String, code: String, city: String, state: String): String? {
+        if (name.trim().length !in 2..120) return "Branch name must be at least 2 characters."
+        if (code.trim().length !in 2..24) return "Branch code must be 2 to 24 characters."
+        if (city.trim().length !in 2..80) return "City must be at least 2 characters."
+        if (state.trim().length !in 2..80) return "State must be at least 2 characters."
+        return null
+    }
+}
 
 object PermissionResolver {
     fun isAllowed(
@@ -318,6 +388,7 @@ object PermissionResolver {
             canExportReports = isAllowed(role, isAdmin, catalog, rolePerms, userOverrides, "reports.export", "export", isExecOrMgr && role != "CPA", branchOverrides),
             canManageBranches = isAllowed(role, isAdmin, catalog, rolePerms, userOverrides, "branches.manage", "edit", isAdmin, branchOverrides),
             canManageGeo = isAllowed(role, isAdmin, catalog, rolePerms, userOverrides, "geo.manage", "edit", isAdmin, branchOverrides),
+            canManageDsa = isAllowed(role, isAdmin, catalog, rolePerms, userOverrides, "dsa.manage", "edit", isAdmin, branchOverrides),
             canManageEmployees = isAllowed(role, isAdmin, catalog, rolePerms, userOverrides, "employees.manage", "edit", isAdmin, branchOverrides),
             canManageProducts = isAllowed(role, isAdmin, catalog, rolePerms, userOverrides, "products.manage", "edit", isAdmin, branchOverrides),
             canManagePermissions = isAllowed(role, isAdmin, catalog, rolePerms, userOverrides, "permissions.manage", "edit", isAdmin, branchOverrides),
@@ -481,18 +552,169 @@ object UiFieldEvaluator {
 
 @Keep
 @IgnoreExtraProperties
+data class DynamicFieldDefinition(
+    val key: String = "",
+    val label: String = "",
+    val fieldType: String = "TEXT", // TEXT, NUMBER, DATE, MOBILE, EMAIL, DROPDOWN, MULTI_SELECT, CHECKBOX, RADIO, TEXTAREA, FILE, PHOTO, GPS, READONLY
+    val section: String = "STEP_1", // STEP_1, STEP_2, STEP_3, STEP_4
+    val order: Int = 100,
+    val visible: Boolean = true,
+    val required: Boolean = false,
+    val editable: Boolean = true,
+    val placeholder: String = "",
+    val helpText: String = "",
+    val defaultValue: String = "",
+    val minLength: Int? = null,
+    val maxLength: Int? = null,
+    val minNumber: Double? = null,
+    val maxNumber: Double? = null,
+    val regexPattern: String = "",
+    val options: List<String> = emptyList(),
+    val dependsOnField: String = "",
+    val equalsValue: String = "",
+    val androidVisible: Boolean = true,
+    val webVisible: Boolean = true,
+    val applicableRoles: List<String> = emptyList(),
+    val active: Boolean = true
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FormSchemaDoc(
+    @DocumentId val id: String = "FORM_SCHEMA",
+    val schemaVersion: Int = 1,
+    val fields: List<DynamicFieldDefinition> = emptyList(),
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+object DynamicFormEvaluator {
+    fun isFieldVisible(
+        def: DynamicFieldDefinition,
+        role: String,
+        allValues: Map<String, String>,
+        platform: String = "ANDROID"
+    ): Boolean {
+        if (!def.active || !def.visible) return false
+        if (platform.equals("ANDROID", ignoreCase = true) && !def.androidVisible) return false
+        if (platform.equals("WEB", ignoreCase = true) && !def.webVisible) return false
+        if (def.applicableRoles.isNotEmpty() &&
+            def.applicableRoles.none { it.equals(role, ignoreCase = true) }
+        ) {
+            return false
+        }
+        if (def.dependsOnField.isNotBlank()) {
+            val depVal = allValues[def.dependsOnField].orEmpty().trim()
+            if (def.equalsValue.isNotBlank() && !depVal.equals(def.equalsValue.trim(), ignoreCase = true)) {
+                return false
+            }
+            if (def.equalsValue.isBlank() && depVal.isBlank()) {
+                return false
+            }
+        }
+        return true
+    }
+
+    fun validateFieldValue(def: DynamicFieldDefinition, rawValue: String?): String? {
+        val value = rawValue.orEmpty().trim()
+        val label = def.label.ifBlank { def.key }
+        if (def.required) {
+            if (def.fieldType.equals("CHECKBOX", ignoreCase = true)) {
+                if (!value.equals("true", ignoreCase = true) && !value.equals("yes", ignoreCase = true)) {
+                    return "$label must be checked."
+                }
+            } else if (value.isBlank()) {
+                return "$label is required."
+            }
+        }
+        if (value.isBlank()) return null
+
+        def.minLength?.let { minLen ->
+            if (minLen > 0 && value.length < minLen) {
+                return "$label must be at least $minLen characters."
+            }
+        }
+        def.maxLength?.let { maxLen ->
+            if (maxLen > 0 && value.length > maxLen) {
+                return "$label cannot exceed $maxLen characters."
+            }
+        }
+
+        when (def.fieldType.uppercase(Locale.US)) {
+            "NUMBER" -> {
+                val num = value.toDoubleOrNull()
+                    ?: return "$label must be a valid number."
+                def.minNumber?.let { if (num < it) return "$label must be at least ${it.toLong()}." }
+                def.maxNumber?.let { if (num > it) return "$label must be at most ${it.toLong()}." }
+            }
+            "MOBILE" -> {
+                val digits = value.filter { it.isDigit() }
+                if (digits.length != 10) return "$label must be a valid 10-digit mobile number."
+            }
+            "EMAIL" -> {
+                if (!Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(value)) {
+                    return "$label must be a valid email address."
+                }
+            }
+        }
+
+        if (def.regexPattern.isNotBlank()) {
+            val regex = runCatching { Regex(def.regexPattern) }.getOrNull()
+            if (regex != null && !regex.matches(value)) {
+                return "$label format is invalid."
+            }
+        }
+        return null
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class LoanCatalogItem(
     @DocumentId val id: String = "",
     val productType: String = "",
     val productCategory: String = "",
     val product: String = "",
+    val scheme: String = "",
     val productCode: String = "",
     val purpose: String = "",
     val subPurpose: String = "",
+    val minLoanAmount: Long = 10_000L,
+    val maxLoanAmount: Long = 500_000_000L,
+    val minInterestRate: Double = 6.0,
+    val maxInterestRate: Double = 36.0,
+    val minTenureMonths: Int = 6,
+    val maxTenureMonths: Int = 360,
+    val displayOrder: Int = 0,
+    val applicableRoles: List<String> = emptyList(),
+    val applicableBranches: List<String> = emptyList(),
     val active: Boolean = true,
     val archived: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    @get:Exclude
+    val safeMinAmount: Long
+        get() = minLoanAmount.coerceAtLeast(10_000L)
+
+    @get:Exclude
+    val safeMaxAmount: Long
+        get() = maxLoanAmount.coerceAtLeast(safeMinAmount)
+
+    fun isApplicableTo(role: String, branchId: String): Boolean {
+        val roleOk = applicableRoles.isEmpty() || applicableRoles.any { it.equals(role, ignoreCase = true) }
+        val branchOk = applicableBranches.isEmpty() || branchId.isBlank() || applicableBranches.any { it == branchId }
+        return roleOk && branchOk
+    }
+
+    fun validateAmount(amount: Long): String? {
+        if (amount < safeMinAmount) {
+            return "${product.ifBlank { "Selected product" }} requires minimum amount ₹${FlmsFormatters.formatIndianNumber(safeMinAmount)}."
+        }
+        if (amount > safeMaxAmount) {
+            return "${product.ifBlank { "Selected product" }} allows maximum amount ₹${FlmsFormatters.formatIndianNumber(safeMaxAmount)}."
+        }
+        return null
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -539,6 +761,7 @@ data class Lead(
     val productType: String = "",
     val productCategory: String = "",
     val product: String = "",
+    val scheme: String = "",
     val productCode: String = "",
     val purpose: String = "",
     val subPurpose: String = "",
@@ -569,6 +792,7 @@ data class Lead(
     val legalHold: Boolean = false,
     val legalHoldReason: String = "",
     val appealActive: Boolean = false,
+    val customFields: Map<String, Any?> = emptyMap(),
     val syncStatus: String = "SYNCED",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -682,6 +906,7 @@ data class FieldTask(
     val status: String = TaskProgressStatus.OPEN.code,
     val dueAt: Timestamp? = null,
     val dueLabel: String = "",
+    val snoozedUntil: Timestamp? = null,
     val completed: Boolean = false,
     val completedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,

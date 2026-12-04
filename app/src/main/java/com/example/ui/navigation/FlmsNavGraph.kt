@@ -82,6 +82,7 @@ import kotlinx.coroutines.launch
 object FlmsRoutes {
     const val HOME = "home"
     const val LEADS = "leads"
+    const val LEADS_ROUTE = "leads?stage={stage}"
     const val TASKS = "tasks"
     const val PROFILE = "profile"
     const val PIPELINE = "pipeline"
@@ -93,6 +94,9 @@ object FlmsRoutes {
     const val PENDING_OUTBOX = "pending_outbox"
     const val LEAD_DETAILS = "lead_details/{leadId}"
     const val CALCULATORS = "calculators?leadId={leadId}&amount={amount}"
+
+    fun leads(stage: String = ""): String =
+        if (stage.isBlank()) LEADS else "leads?stage=${Uri.encode(stage)}"
 
     fun leadDetails(leadId: String): String = "lead_details/${Uri.encode(leadId)}"
 
@@ -173,7 +177,9 @@ fun FlmsAuthenticatedShell(
     val leadsState by flmsViewModel.leadsState.collectAsStateWithLifecycle()
     val tasksState by flmsViewModel.tasksState.collectAsStateWithLifecycle()
     val offlineLeads by flmsViewModel.offlineLeads.collectAsStateWithLifecycle()
+    val offlineTasks by flmsViewModel.offlineTasks.collectAsStateWithLifecycle()
     val pendingForms by flmsViewModel.pendingForms.collectAsStateWithLifecycle()
+    val lastSyncMillis by flmsViewModel.lastSyncMillis.collectAsStateWithLifecycle()
     val isOnline by flmsViewModel.isOnline.collectAsStateWithLifecycle()
     val isSyncing by flmsViewModel.isSyncing.collectAsStateWithLifecycle()
     val syncingLeadId by flmsViewModel.syncingLeadId.collectAsStateWithLifecycle()
@@ -189,6 +195,7 @@ fun FlmsAuthenticatedShell(
     val mustForcePasswordChange by flmsViewModel.mustForcePasswordChange.collectAsStateWithLifecycle()
     val isTempPasswordExpired by flmsViewModel.isTempPasswordExpired.collectAsStateWithLifecycle()
     val uiFieldConfigs by flmsViewModel.uiFieldConfigs.collectAsStateWithLifecycle()
+    val formSchema by flmsViewModel.formSchema.collectAsStateWithLifecycle()
     val geoCountries by flmsViewModel.geoCountries.collectAsStateWithLifecycle()
     val geoStates by flmsViewModel.geoStates.collectAsStateWithLifecycle()
     val geoDistricts by flmsViewModel.geoDistricts.collectAsStateWithLifecycle()
@@ -317,18 +324,18 @@ fun FlmsAuthenticatedShell(
         }
     }
 
-    val showBottomBar = currentRoute in setOf(
-        FlmsRoutes.HOME,
-        FlmsRoutes.LEADS,
-        FlmsRoutes.TASKS,
-        FlmsRoutes.PROFILE,
-        FlmsRoutes.PIPELINE
-    )
+    val showBottomBar = currentRoute == FlmsRoutes.HOME ||
+        currentRoute?.startsWith(FlmsRoutes.LEADS) == true ||
+        currentRoute in setOf(
+            FlmsRoutes.TASKS,
+            FlmsRoutes.PROFILE,
+            FlmsRoutes.PIPELINE
+        )
 
-    val selectedTab = when (currentRoute) {
-        FlmsRoutes.LEADS -> MainNavTab.LEADS
-        FlmsRoutes.TASKS -> MainNavTab.TASKS
-        FlmsRoutes.PROFILE -> MainNavTab.PROFILE
+    val selectedTab = when {
+        currentRoute?.startsWith(FlmsRoutes.LEADS) == true -> MainNavTab.LEADS
+        currentRoute == FlmsRoutes.TASKS -> MainNavTab.TASKS
+        currentRoute == FlmsRoutes.PROFILE -> MainNavTab.PROFILE
         else -> MainNavTab.HOME
     }
 
@@ -349,6 +356,8 @@ fun FlmsAuthenticatedShell(
                     isSyncing = isSyncing,
                     alertsUnreadCount = unreadAlertCount,
                     siteVisitsCount = siteVisits.size,
+                    lastSyncMillis = lastSyncMillis,
+                    offlineTasksCount = offlineTasks.size,
                     onRetrySync = { flmsViewModel.syncOfflineLeads(silent = false) },
                     onResumePendingForm = { draft ->
                         addLeadViewModel.loadPendingForm(draft)
@@ -379,6 +388,12 @@ fun FlmsAuthenticatedShell(
                         navController.navigate(FlmsRoutes.leadDetails(leadId)) {
                             launchSingleTop = true
                         }
+                    },
+                    onOpenLeads = {
+                        navigateTopTab(FlmsRoutes.LEADS)
+                    },
+                    onOpenTasks = {
+                        navigateTopTab(FlmsRoutes.TASKS)
                     },
                     onOpenProfile = {
                         navigateTopTab(FlmsRoutes.PROFILE)
@@ -417,12 +432,23 @@ fun FlmsAuthenticatedShell(
                 )
             }
 
-            composable(FlmsRoutes.LEADS) {
+            composable(
+                route = FlmsRoutes.LEADS_ROUTE,
+                arguments = listOf(
+                    navArgument("stage") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    }
+                )
+            ) { entry ->
+                val stageArg = entry.arguments?.getString("stage").orEmpty()
                 LeadsScreen(
                     leadsState = leadsState,
                     pendingForms = pendingForms,
                     officerName = ownerName,
-                    offlineOutboxCount = offlineLeads.size,
+                    offlineOutboxCount = offlineLeads.size + offlineTasks.size,
+                    loanCatalog = loanCatalog,
+                    initialStageFilter = stageArg,
                     onLeadClick = { leadId ->
                         navController.navigate(FlmsRoutes.leadDetails(leadId)) {
                             launchSingleTop = true
@@ -452,6 +478,8 @@ fun FlmsAuthenticatedShell(
                 TasksScreen(
                     tasksState = tasksState,
                     offlineLeads = offlineLeads,
+                    offlineTasks = offlineTasks,
+                    availableLeads = activeLeads,
                     canCreateTask = effectivePermissions.canCreateTask,
                     canEditTask = effectivePermissions.canEditTask,
                     onToggleTask = { task -> flmsViewModel.toggleTaskCompleted(task) },
@@ -468,6 +496,26 @@ fun FlmsAuthenticatedShell(
                             dueLabel = dueLabel,
                             onSuccess = onDone
                         )
+                    },
+                    onCreateTaskWithLead = { title, description, taskType, priority, dueTs, dueLabel, linkedLead, onDone ->
+                        flmsViewModel.createSelfTask(
+                            title = title,
+                            description = description,
+                            taskType = taskType,
+                            priority = priority,
+                            dueTimestamp = dueTs,
+                            dueLabel = dueLabel,
+                            leadId = linkedLead?.id.orEmpty(),
+                            leadNumber = linkedLead?.leadNumber.orEmpty(),
+                            customerName = linkedLead?.customerName.orEmpty(),
+                            onSuccess = onDone
+                        )
+                    },
+                    onRescheduleTask = { task, dueTs, dueLabel, isSnooze, reason, onDone ->
+                        flmsViewModel.rescheduleOrSnoozeTask(task, dueTs, dueLabel, isSnooze, reason, onDone)
+                    },
+                    onDeleteOfflineTask = { localId ->
+                        flmsViewModel.deleteOfflineTask(localId)
                     },
                     observeTaskHistory = { taskId -> flmsViewModel.observeTaskHistory(taskId) },
                     onRetrySync = { flmsViewModel.syncOfflineLeads(silent = false) },
@@ -501,6 +549,11 @@ fun FlmsAuthenticatedShell(
                             flmsViewModel.selectBranchForAreas(draft.branchId)
                         }
                         navController.navigate(FlmsRoutes.ADD_LEAD) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onDrillDownToLeads = { stage ->
+                        navController.navigate(FlmsRoutes.leads(stage.code)) {
                             launchSingleTop = true
                         }
                     }
@@ -645,13 +698,15 @@ fun FlmsAuthenticatedShell(
             composable(FlmsRoutes.PENDING_OUTBOX) {
                 PendingOutboxScreen(
                     offlineLeads = offlineLeads,
+                    offlineTasks = offlineTasks,
                     isOnline = isOnline,
                     isSyncing = isSyncing,
                     syncingLeadId = syncingLeadId,
                     onBack = { navController.popBackStack() },
                     onSyncAll = { flmsViewModel.syncOfflineLeads(silent = false) },
                     onSyncSingle = { localId -> flmsViewModel.syncSingleOfflineLead(localId) },
-                    onDeleteOfflineLead = { localId -> flmsViewModel.deleteOfflineLead(localId) }
+                    onDeleteOfflineLead = { localId -> flmsViewModel.deleteOfflineLead(localId) },
+                    onDeleteOfflineTask = { localId -> flmsViewModel.deleteOfflineTask(localId) }
                 )
             }
 
@@ -667,6 +722,9 @@ fun FlmsAuthenticatedShell(
                     geoDistricts = geoDistricts,
                     masterOptions = masterOptions,
                     resolvedUiFields = resolvedUiFields,
+                    formSchema = formSchema,
+                    userRole = profile?.role.orEmpty(),
+                    userBranchId = profile?.branchId.orEmpty(),
                     ownerName = ownerName,
                     onBranchSelected = { branch -> flmsViewModel.selectBranchForAreas(branch.id) },
                     onLeadSaved = { outcome ->
@@ -717,6 +775,7 @@ fun FlmsAuthenticatedShell(
                     history = history,
                     documents = documents,
                     dsaPartners = dsaPartners,
+                    resolvedUiFields = resolvedUiFields,
                     canUnmaskPan = effectivePermissions.canUnmaskPan,
                     panSectionVisible = resolvedUiFields["kyc.panUnmaskSection"]?.visible ?: true,
                     canEditLead = effectivePermissions.canEditLead,
@@ -738,6 +797,20 @@ fun FlmsAuthenticatedShell(
                     },
                     onUpdateStatus = { lead, status, remark, onDone ->
                         flmsViewModel.updateLeadStatus(lead, status, remark, onDone)
+                    },
+                    onEditLead = { lead, name, mobile, pan, amount, area, pin, address, scheme, onDone ->
+                        flmsViewModel.updateLeadEditableFields(
+                            lead = lead,
+                            customerName = name,
+                            mobile = mobile,
+                            panNumber = pan,
+                            loanAmount = amount,
+                            area = area,
+                            pinCode = pin,
+                            addressLine = address,
+                            scheme = scheme,
+                            onSuccess = onDone
+                        )
                     },
                     onReuploadDocument = { lead, existingDocId, docDraft ->
                         flmsViewModel.reuploadLeadDocument(lead, existingDocId, docDraft)

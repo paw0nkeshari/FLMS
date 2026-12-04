@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import com.example.ui.components.FlmsEmptyState
 import com.example.ui.components.FlmsHeaderContainer
 import com.example.ui.components.LeadStatusBadge
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.FlmsNumericStyle
 import com.example.ui.theme.LocalFlmsColors
 import com.example.util.MisReportExporter
 
@@ -79,7 +81,8 @@ fun LeadPipelineScreen(
     officerName: String = "Field Officer",
     onBack: () -> Unit,
     onOpenLeadDetails: (String) -> Unit,
-    onResumePendingForm: (PendingFormEntity) -> Unit
+    onResumePendingForm: (PendingFormEntity) -> Unit,
+    onDrillDownToLeads: (LeadStatus) -> Unit = {}
 ) {
     val context = LocalContext.current
     val semantic = LocalFlmsColors.current
@@ -186,9 +189,8 @@ fun LeadPipelineScreen(
                             )
                             Text(
                                 text = "${pct(approvedLeads.size, leads.size)}%",
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = MaterialTheme.typography.headlineMedium.merge(FlmsNumericStyle),
                                 color = semantic.onHeader,
-                                fontWeight = FontWeight.Bold,
                                 modifier = Modifier.testTag("pipeline_approval_rate")
                             )
                         }
@@ -200,9 +202,8 @@ fun LeadPipelineScreen(
                             )
                             Text(
                                 text = "${pct(disbursedLeads.size, leads.size)}%",
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = MaterialTheme.typography.headlineMedium.merge(FlmsNumericStyle),
                                 color = semantic.onHeader,
-                                fontWeight = FontWeight.Bold,
                                 modifier = Modifier.testTag("pipeline_disbursed_share")
                             )
                         }
@@ -326,12 +327,34 @@ fun LeadPipelineScreen(
         }
 
         item {
-            Text(
-                text = "${selectedFilter.label} (${if (selectedFilter == PipelineFilter.DRAFT_FORMS) pendingForms.size else filteredLeads.size})",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            )
+            val mappedStatus = when (selectedFilter) {
+                PipelineFilter.OPEN_LEAD -> LeadStatus.OPEN
+                PipelineFilter.PENDING_LEAD -> LeadStatus.PENDING
+                PipelineFilter.APPROVED -> LeadStatus.APPROVED
+                PipelineFilter.REJECTED -> LeadStatus.REJECTED
+                else -> null
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${selectedFilter.label} (${if (selectedFilter == PipelineFilter.DRAFT_FORMS) pendingForms.size else filteredLeads.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                if (mappedStatus != null) {
+                    TextButton(
+                        onClick = { onDrillDownToLeads(mappedStatus) },
+                        modifier = Modifier.testTag("pipeline_view_in_leads_button")
+                    ) {
+                        Text("View in Leads →", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
 
         if (selectedFilter == PipelineFilter.DRAFT_FORMS) {
@@ -533,7 +556,7 @@ private fun PipelineStageCard(
             Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = count.toString(),
-                style = MaterialTheme.typography.displaySmall,
+                style = MaterialTheme.typography.displaySmall.merge(FlmsNumericStyle),
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(2.dp))
