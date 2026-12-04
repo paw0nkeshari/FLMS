@@ -28,7 +28,12 @@ import {
   formatLeadStatusLabel,
   evaluatePasswordRequirements,
   validatePasswordStrength,
-  formatFirebaseError
+  formatFirebaseError,
+  FLMS_BRIDGE_CONFIG,
+  getLocalAdminBridgeUrl,
+  formatBridgeError,
+  normalizeLoginId,
+  loginIdToSyntheticEmail
 } from "../../shared/flms-config.js";
 import {
   generateSecureTempPassword,
@@ -486,348 +491,472 @@ export function renderEmployeesModule(container, state, db, toast, openModal) {
     });
   });
 
-  // Provision Employee Modal (Authenticated Local Admin Bridge)
+  // Live Employee Provisioning Modal via Workstation-Verified Local Admin Bridge
   container.querySelector("#btnOpenProvisionModal")?.addEventListener("click", () => {
-    const activeBranches = (state.branches || [])
-      .filter((b) => !b.archived && b.active !== false);
+    const activeBranches = (state.branches || []).filter((b) => !b.archived && b.active !== false);
+    const desigOptions = (state.masterOptions || [])
+      .filter((o) => o.optionType === "DESIGNATION" && o.active !== false && !o.archived)
+      .map((o) => o.label);
+    const deptOptions = (state.masterOptions || [])
+      .filter((o) => o.optionType === "DEPARTMENT" && o.active !== false && !o.archived)
+      .map((o) => o.label);
+    const currentIsOwner = state.adminsMap?.[state.user?.uid]?.isOwner === true;
 
-    const roleOptions = DEFAULT_ROLES.map((r) =>
-      `<option value="${esc(r.roleCode)}">${esc(r.roleCode)} - ${esc(r.displayName || r.roleCode)}</option>`
-    ).join("");
+    let savedPort = FLMS_BRIDGE_CONFIG.defaultPort;
+    try {
+      const p = Number(sessionStorage.getItem("flms_bridge_port") || "");
+      if (p >= 1024 && p <= 65535) savedPort = p;
+    } catch (_) {}
 
-    const branchOptions = activeBranches.map((b) =>
-      `<option value="${esc(b.id)}">${esc(b.name)}</option>`
-    ).join("");
+    let operationId = `OP-WEB-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    let bridgeHealth = { checked: false, online: false, adcReady: false, operatorEmail: null, error: null };
 
     openModal(
-      "Create Employee Account",
+      "Provision Employee Account",
       `
-      <form id="provisionEmployeeForm" autocomplete="off">
-        <div style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;padding:12px;border-radius:10px;margin-bottom:14px;">
-          <strong>Secure account provisioning</strong>
-          <p style="margin:6px 0 0;font-size:13px;line-height:1.5;">
-            Account creation is performed by the authenticated Local Admin Bridge on this authorized workstation. The temporary password will be displayed once after successful creation.
-          </p>
+      <div id="provBridgeCard" class="bridge-status-card offline">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:13px;font-weight:800;color:var(--text-primary);" id="provBridgeTitle">Checking Local Admin Bridge...</div>
+            <div style="font-size:12px;color:var(--text-secondary);" id="provBridgeSubtitle">Verifying workstation provisioning service on 127.0.0.1:${savedPort}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <label style="font-size:11.5px;color:var(--text-muted);" for="provBridgePort">Port</label>
+            <input id="provBridgePort" class="input" type="number" min="1024" max="65535" value="${savedPort}" style="width:92px;padding:6px 8px;" />
+            <button id="btnRetryBridgeHealth" type="button" class="btn btn-outline btn-sm">Retry Check</button>
+          </div>
         </div>
-
-        <div class="grid-2" style="gap:12px;">
-          <div>
-            <label class="field-label" for="provLoginId">Login ID *</label>
-            <input id="provLoginId" class="input" name="loginId" maxlength="64" required autocomplete="off" />
+        <div id="provBridgeGuide" class="hidden" style="margin-top:10px;font-size:12.5px;">
+          <div>Click <strong>Retry Check</strong> to connect. If Chrome asks, allow <strong>Apps on device</strong> (loopback access) for this site.</div>
+          <div class="bridge-command-box" id="provBridgeCmd">gcloud auth application-default login
+cd tools/flms-admin-cli && npm run bridge -- --port=${savedPort}</div>
+          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btnCopyBridgeCmd" type="button" class="btn btn-outline btn-sm">Copy Commands</button>
           </div>
+        </div>
+      </div>
 
+      <form id="provForm" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="grid-3" style="gap:10px;">
           <div>
-            <label class="field-label" for="provName">Employee Name *</label>
-            <input id="provName" class="input" name="name" maxlength="120" required />
+            <label class="field-label" for="pvLoginId">Login ID *</label>
+            <input id="pvLoginId" class="input" placeholder="e.g., rahul.verma" autocomplete="off" />
+            <small id="pvLoginPreview" style="font-size:11px;color:var(--text-muted);">3–48 chars (a–z, 0–9, ., _, -)</small>
           </div>
-
           <div>
-            <label class="field-label" for="provMobile">Mobile Number *</label>
-            <input id="provMobile" class="input" name="mobile" type="tel" maxlength="15" required />
+            <label class="field-label" for="pvName">Full Name *</label>
+            <input id="pvName" class="input" placeholder="Rahul Verma" />
           </div>
-
           <div>
-            <label class="field-label" for="provEmail">Contact Email</label>
-            <input id="provEmail" class="input" name="contactEmail" type="email" maxlength="160" />
+            <label class="field-label" for="pvMobile">Mobile Number *</label>
+            <input id="pvMobile" class="input" placeholder="10–15 digits" />
           </div>
-
           <div>
-            <label class="field-label" for="provRole">Role *</label>
-            <select id="provRole" class="input" name="role" required>
-              <option value="">Select role</option>
-              ${roleOptions}
+            <label class="field-label" for="pvRole">Role *</label>
+            <select id="pvRole">
+              ${DEFAULT_ROLES.map((r) => `<option value="${r.roleCode}" ${r.roleCode === "ADMIN" && !currentIsOwner ? "disabled" : ""}>${r.roleCode} — ${esc(r.displayName)}${r.roleCode === "ADMIN" && !currentIsOwner ? " (Owner Only)" : ""}</option>`).join("")}
             </select>
           </div>
-
           <div>
-            <label class="field-label" for="provDesignation">Designation *</label>
-            <input id="provDesignation" class="input" name="designation" maxlength="100" required />
-          </div>
-
-          <div>
-            <label class="field-label" for="provBranch">Branch *</label>
-            <select id="provBranch" class="input" name="branchId" required>
-              <option value="">Select active branch</option>
-              ${branchOptions}
+            <label class="field-label" for="pvBranch">Active Branch *</label>
+            <select id="pvBranch">
+              ${activeBranches.map((b) => `<option value="${esc(b.id)}">${esc(b.name)} (${esc(b.code)})</option>`).join("") || `<option value="">No active branches found</option>`}
             </select>
           </div>
-
           <div>
-            <label class="field-label" for="provDepartment">Department</label>
-            <input id="provDepartment" class="input" name="department" maxlength="100" />
+            <label class="field-label" for="pvDesig">Designation *</label>
+            <input id="pvDesig" class="input" list="pvDesigList" value="Relationship Manager" />
+            <datalist id="pvDesigList">${desigOptions.map((d) => `<option value="${esc(d)}"></option>`).join("")}</datalist>
           </div>
-
           <div>
-            <label class="field-label" for="provReportsTo">Reports To</label>
-            <input id="provReportsTo" class="input" name="reportsTo" maxlength="120" />
+            <label class="field-label" for="pvDept">Department</label>
+            <input id="pvDept" class="input" list="pvDeptList" value="Field Sales" />
+            <datalist id="pvDeptList">${deptOptions.map((d) => `<option value="${esc(d)}"></option>`).join("")}</datalist>
           </div>
-
           <div>
-            <label class="field-label" for="provMonthlyTarget">Monthly Lead Target</label>
-            <input id="provMonthlyTarget" class="input" name="monthlyTarget" type="number" min="1" max="100000" step="1" value="20" />
+            <label class="field-label" for="pvReportsTo">Reports To</label>
+            <input id="pvReportsTo" class="input" value="Branch Manager" />
+          </div>
+          <div>
+            <label class="field-label" for="pvContactEmail">Work / Contact Email (Optional)</label>
+            <input id="pvContactEmail" class="input" type="email" placeholder="employee@company.com" />
+          </div>
+          <div>
+            <label class="field-label" for="pvLeadTarget">Monthly Lead Target</label>
+            <input id="pvLeadTarget" class="input" type="number" min="0" max="5000" value="${state.systemSettings?.defaultMonthlyLeadTarget || 20}" />
+          </div>
+          <div>
+            <label class="field-label" for="pvVolTarget">Monthly Volume Target (₹)</label>
+            <input id="pvVolTarget" class="input" type="number" min="0" value="${state.systemSettings?.defaultMonthlyVolumeTarget || 5000000}" />
+          </div>
+          <div>
+            <label class="field-label" for="pvExpiryHours">Temp Password Expiry (Hours)</label>
+            <input id="pvExpiryHours" class="input" type="number" min="1" max="168" value="24" />
           </div>
         </div>
 
-        <div style="margin-top:16px;padding:12px;border:1px solid #fed7aa;background:#fff7ed;border-radius:10px;">
-          <label style="display:flex;gap:9px;align-items:flex-start;font-size:13px;line-height:1.5;color:#9a3412;">
-            <input id="provProductionConfirm" type="checkbox" required style="margin-top:3px;" />
-            <span><strong>Production confirmation:</strong> I authorize creation of this employee account in the configured FLMS production environment.</span>
-          </label>
-          <div style="margin-top:12px;">
-            <label class="field-label" for="provProjectConfirm">Type exact Production Project ID *</label>
-            <input id="provProjectConfirm" class="input" name="confirmProjectId" required maxlength="100" autocomplete="off" placeholder="gen-lang-client-0724026716" />
+        <div>
+          <label class="field-label" for="pvCustomTempPw">Optional Custom Temporary Password (Leave blank to auto-generate strong 14-char password)</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <div class="password-wrap" style="flex:1;min-width:240px;">
+              <input id="pvCustomTempPw" class="input" type="password" autocomplete="new-password" placeholder="Auto-generated via secure CSPRNG if empty" />
+              <button id="btnTogglePvPw" type="button" class="password-toggle-btn">Show</button>
+            </div>
+            <button id="btnGenPvPw" type="button" class="btn btn-outline btn-sm">Generate Strong</button>
           </div>
         </div>
 
-        <div id="provBridgeStatus" role="status" aria-live="polite" style="margin-top:12px;padding:10px;border-radius:8px;background:#f1f5f9;color:#475569;font-size:13px;">
-          Checking authorized workstation connection...
-        </div>
+        <label style="display:flex;align-items:flex-start;gap:10px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:10px;padding:11px 12px;cursor:pointer;font-size:12.5px;">
+          <input id="pvConfirmCheck" type="checkbox" style="margin-top:3px;" />
+          <span>
+            I confirm provisioning this employee account on the active FLMS directory. The employee will be required to rotate their single-use temporary password on first login.
+            <br><small style="color:var(--text-muted);">Operation ID: <code id="pvOpIdText">${esc(operationId)}</code></small>
+          </span>
+        </label>
 
-        <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:14px;">
-          <button id="btnCheckLocalBridge" type="button" class="btn btn-secondary">Check Connection</button>
-          <div style="display:flex;gap:8px;">
-            <button id="btnCancelProvision" type="button" class="btn btn-secondary">Cancel</button>
-            <button id="btnCreateEmployee" type="submit" class="btn btn-orange" disabled>Create Employee</button>
+        <div id="pvErrorBox" class="error-banner hidden" style="margin-top:0;"></div>
+        <div id="pvInfoBox" class="info-banner hidden" style="margin-top:0;"></div>
+
+        <div id="pvResultBox" class="once-secret-box hidden"></div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <button id="btnCheckOpStatus" type="button" class="btn btn-outline btn-sm hidden">Check Operation Status</button>
+          </div>
+          <div style="display:flex;gap:10px;">
+            <button id="btnCancelProv" type="button" class="btn btn-outline">Close</button>
+            <button id="btnSubmitProv" type="submit" class="btn btn-primary" disabled>Start Bridge to Provision</button>
           </div>
         </div>
       </form>
       `,
       (modalEl, close) => {
-        const form = modalEl.querySelector("#provisionEmployeeForm");
-        const statusEl = modalEl.querySelector("#provBridgeStatus");
-        const checkBtn = modalEl.querySelector("#btnCheckLocalBridge");
-        const submitBtn = modalEl.querySelector("#btnCreateEmployee");
-        const cancelBtn = modalEl.querySelector("#btnCancelProvision");
+        const card = modalEl.querySelector("#provBridgeCard");
+        const titleEl = modalEl.querySelector("#provBridgeTitle");
+        const subEl = modalEl.querySelector("#provBridgeSubtitle");
+        const guideEl = modalEl.querySelector("#provBridgeGuide");
+        const portInput = modalEl.querySelector("#provBridgePort");
+        const cmdBox = modalEl.querySelector("#provBridgeCmd");
+        const submitBtn = modalEl.querySelector("#btnSubmitProv");
+        const statusBtn = modalEl.querySelector("#btnCheckOpStatus");
+        const errBox = modalEl.querySelector("#pvErrorBox");
+        const infoBox = modalEl.querySelector("#pvInfoBox");
+        const resultBox = modalEl.querySelector("#pvResultBox");
 
-        const bridgeUrl = "http://127.0.0.1:43123";
-        let bridgeReady = false;
-        let requestStarted = false;
-        let oneTimePassword = '';
-        let passwordInput = null;
-
-        const setStatus = (message, isError = false) => {
-          statusEl.textContent = message;
-          statusEl.style.color = isError ? "#b91c1c" : "#334155";
-          statusEl.style.background = isError ? "#fef2f2" : "#f1f5f9";
+        const currentPort = () => {
+          const n = Number(portInput?.value);
+          return n >= 1024 && n <= 65535 ? n : FLMS_BRIDGE_CONFIG.defaultPort;
         };
 
-        const checkBridge = async () => {
-          bridgeReady = false;
-          submitBtn.disabled = true;
-          checkBtn.disabled = true;
-          setStatus("Checking Local Admin Bridge...");
-
+        const updateCmdHint = () => {
+          const p = currentPort();
           try {
-            const response = await fetch(`${bridgeUrl}/health`, {
-              method: "GET",
-              mode: "cors",
-              cache: "no-store",
-              credentials: "omit",
-              targetAddressSpace: "loopback"
-            });
+            sessionStorage.setItem("flms_bridge_port", String(p));
+          } catch (_) {}
+          if (cmdBox) {
+            cmdBox.textContent = `gcloud auth application-default login\ncd tools/flms-admin-cli && npm run bridge -- --port=${p}`;
+          }
+        };
 
-            if (!response.ok) {
-              throw new Error(`Bridge returned HTTP ${response.status}.`);
+        const checkBridgeHealth = async () => {
+          const port = currentPort();
+          updateCmdHint();
+          card.className = "bridge-status-card offline";
+          titleEl.textContent = "Checking Local Admin Bridge...";
+          subEl.textContent = `Querying 127.0.0.1:${port}/health`;
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Checking Bridge...";
+
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), FLMS_BRIDGE_CONFIG.healthTimeoutMs);
+          try {
+            const resp = await fetch(`${getLocalAdminBridgeUrl(port)}/health`, {
+  method: "GET",
+  mode: "cors",
+  cache: "no-store",
+  credentials: "omit",
+  targetAddressSpace: "loopback"
+});
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data?.ok) {
+              throw new Error(data?.error || `Bridge health check returned HTTP ${resp.status}`);
             }
-
-            await response.json().catch(() => ({}));
-
-            bridgeReady = true;
-            submitBtn.disabled = false;
-            setStatus("Local Admin Bridge is reachable. Review the details before creating an account.");
-          } catch (error) {
-            setStatus("Local Admin Bridge is unavailable. Start it only on the authorized workstation, then check the connection again. " + (error.message || ""), true);
+            bridgeHealth = {
+              checked: true,
+              online: true,
+              adcReady: Boolean(data.adcReady),
+              operatorEmail: data.operatorEmail || null,
+              error: data.adcError || null
+            };
+            if (data.adcReady) {
+              card.className = "bridge-status-card online";
+              titleEl.textContent = "Local Admin Bridge Connected & Verified";
+              subEl.textContent = `Operator ADC: ${data.operatorEmail} · Ready on 127.0.0.1:${port}`;
+              guideEl.classList.add("hidden");
+              submitBtn.disabled = activeBranches.length === 0;
+              submitBtn.textContent = activeBranches.length === 0 ? "Create Active Branch First" : "Provision Employee Account";
+            } else {
+              card.className = "bridge-status-card error";
+              titleEl.textContent = "Bridge Running — Workstation Google ADC Required";
+              subEl.textContent = data.adcError || "Run `gcloud auth application-default login` then click Retry Check.";
+              guideEl.classList.remove("hidden");
+              submitBtn.disabled = true;
+              submitBtn.textContent = "Authenticate ADC to Provision";
+            }
+          } catch (_) {
+            bridgeHealth = { checked: true, online: false, adcReady: false, operatorEmail: null, error: "Unreachable" };
+            card.className = "bridge-status-card offline";
+            titleEl.textContent = "Local Admin Bridge Not Running";
+            subEl.textContent = `Cannot reach 127.0.0.1:${port}. Confirm the Bridge is running and allow Apps on device (loopback access) for this site in Chrome Site settings.`;
+            guideEl.classList.remove("hidden");
+            submitBtn.disabled = true;
+            submitBtn.textContent = "Start Bridge to Provision";
           } finally {
-            checkBtn.disabled = false;
+            clearTimeout(timer);
           }
         };
 
-        checkBtn.addEventListener("click", checkBridge);
-        cancelBtn.addEventListener("click", close);
-
-        form.addEventListener("submit", async (event) => {
-          event.preventDefault();
-
-          if (!form.reportValidity()) return;
-
-          if (!bridgeReady) {
-            setStatus("Bridge connection is not ready. Check the connection first.", true);
-            return;
-          }
-
-          if (requestStarted) {
-            setStatus("A provisioning request has already been submitted. Do not submit it again.", true);
-            return;
-          }
-
-          if (!state.user || typeof state.user.getIdToken !== "function") {
-            setStatus("Your Admin login session is unavailable. Sign in again before continuing.", true);
-            return;
-          }
-
-          const employee = {
-            loginId: form.querySelector("#provLoginId").value.trim(),
-            name: form.querySelector("#provName").value.trim(),
-            mobile: form.querySelector("#provMobile").value.trim(),
-            contactEmail: form.querySelector("#provEmail").value.trim(),
-            role: form.querySelector("#provRole").value,
-            designation: form.querySelector("#provDesignation").value.trim(),
-            branchId: form.querySelector("#provBranch").value,
-            department: form.querySelector("#provDepartment").value.trim(),
-            reportsTo: form.querySelector("#provReportsTo").value.trim(),
-            monthlyTarget: Number(form.querySelector("#provMonthlyTarget").value),
-            confirmProduction: form.querySelector("#provProductionConfirm").checked,
-            confirmProjectId: form.querySelector("#provProjectConfirm").value.trim()
-          };
-
-          if (!Number.isFinite(employee.monthlyTarget) || employee.monthlyTarget < 0) {
-            setStatus("Enter a valid monthly lead target.", true);
-            return;
-          }
-
-          if (!employee.confirmProduction) {
-            setStatus("Production confirmation is required.", true);
-            return;
-          }
-
-          if (employee.confirmProjectId !== "gen-lang-client-0724026716") {
-            setStatus("Production Project ID does not match. No request was submitted.", true);
-            return;
-          }
-
-          submitBtn.disabled = true;
-          checkBtn.disabled = true;
-          cancelBtn.disabled = true;
-          setStatus("Authenticating Admin session and submitting the provisioning request...");
-
+        modalEl.querySelector("#btnRetryBridgeHealth")?.addEventListener("click", checkBridgeHealth);
+        portInput?.addEventListener("change", checkBridgeHealth);
+        modalEl.querySelector("#btnCopyBridgeCmd")?.addEventListener("click", async () => {
           try {
-            const idToken = await state.user.getIdToken();
-
-            requestStarted = true;
-            modalEl.dataset.provisioningInFlight = "true";
-            setStatus("Provisioning request submitted. Keep this window open until the result appears.");
-
-            const response = await fetch(`${bridgeUrl}/provision`, {
-              method: "POST",
-              mode: "cors",
-              cache: "no-store",
-              credentials: "omit",
-              targetAddressSpace: "loopback",
-              headers: {
-                "Content-Type": "application/json",
-                "Authorization": `Bearer ${idToken}`,
-                "X-FLMS-Bridge-Request": "1"
-              },
-              body: JSON.stringify(employee)
-            });
-
-            const result = await response.json().catch(() => ({}));
-            modalEl.dataset.provisioningInFlight = "false";
-
-            if (!response.ok || result.success !== true) {
-              throw new Error(result.error || result.message || `Bridge returned HTTP ${response.status}.`);
-            }
-
-            if (!result.tempPassword) {
-              throw new Error("The request returned without a temporary password. Do not retry. Inspect the provisioning operation from the authorized CLI.");
-            }
-
-            oneTimePassword = String(result.tempPassword);
-            const auditRecorded = result.auditRecorded === true;
-            const auditBannerStyle = auditRecorded
-              ? "padding:14px;border:1px solid #86efac;background:#f0fdf4;border-radius:10px;color:#166534;"
-              : "padding:14px;border:1px solid #fdba74;background:#fff7ed;border-radius:10px;color:#9a3412;";
-            const auditHeading = auditRecorded
-              ? "Employee account created"
-              : "Account created - audit warning";
-            const auditMessage = auditRecorded
-              ? "Both local and Firestore audit records were confirmed."
-              : "The account was created, but one or more audit destinations did not confirm recording. Do not retry. Contact the Primary Owner and inspect the audit records.";
-            const safePassword = esc(oneTimePassword);
-            const safeUid = esc(result.uid || "Not returned");
-            const safeOperationId = esc(result.operationId || result.opId || "Not returned");
-
-            modalEl.innerHTML = `
-              <div style="padding:4px 0;">
-                <div style="${auditBannerStyle}">
-                  <strong>${auditHeading}</strong>
-                  <p style="margin:6px 0 0;font-size:13px;">${auditMessage}</p>
-                  <p style="margin:6px 0 0;font-size:13px;">The temporary password is displayed below. Share it securely and do not store it in public messages or documents.</p>
-                </div>
-
-                <div style="margin-top:14px;">
-                  <label class="field-label" for="provOneTimePassword">Temporary Password (one-time display)</label>
-                  <input id="provOneTimePassword" class="input" type="text" readonly value="${safePassword}" />
-                </div>
-
-                <div style="margin-top:10px;font-size:12px;line-height:1.7;color:#475569;">
-                  <div><strong>UID:</strong> ${safeUid}</div>
-                  <div><strong>Operation ID:</strong> ${safeOperationId}</div>
-                </div>
-
-                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
-                  <button id="btnCopyOneTimePassword" type="button" class="btn btn-secondary">Copy Password</button>
-                  <button id="btnCloseProvisionResult" type="button" class="btn btn-primary">Close</button>
-                </div>
-                <p id="provCopyStatus" role="status" style="font-size:12px;color:#475569;"></p>
-              </div>
-            `;
-
-            passwordInput = modalEl.querySelector("#provOneTimePassword");
-            const copyBtn = modalEl.querySelector("#btnCopyOneTimePassword");
-            const copyStatus = modalEl.querySelector("#provCopyStatus");
-
-            copyBtn.addEventListener("click", async () => {
-              try {
-                await navigator.clipboard.writeText(oneTimePassword);
-                copyStatus.textContent = "Password copied. Share it securely.";
-              } catch {
-                passwordInput.focus();
-                passwordInput.select();
-                copyStatus.textContent = "Clipboard access unavailable. The password is selected for manual copying.";
-              }
-            });
-
-            modalEl.querySelector("#btnCloseProvisionResult").addEventListener("click", () => {
-              passwordInput.value = "";
-              close();
-            });
-
-          } catch (error) {
-            modalEl.dataset.provisioningInFlight = "false";
-            setStatus(
-              requestStarted
-                ? "The request may have reached the provisioning service. Do not retry or create the same Login ID again. Inspect its operation status using the authorized CLI. Details: " + (error.message || "Unknown error")
-                : "The request was not submitted. Correct the issue and try again. Details: " + (error.message || "Unknown error"),
-              true
-            );
-
-            if (!requestStarted) {
-              submitBtn.disabled = false;
-              cancelBtn.disabled = false;
-              checkBtn.disabled = false;
-            }
+            await navigator.clipboard.writeText(cmdBox.textContent);
+            toast("Bridge commands copied.");
+          } catch (_) {
+            toast("Copy the terminal commands shown above.");
           }
         });
 
-        setStatus("Click Check Connection to contact the local FLMS Bridge. Chrome may ask permission for Loopback Network access.");
+        modalEl.querySelector("#pvLoginId")?.addEventListener("input", (e) => {
+          const norm = normalizeLoginId(e.target.value);
+          const preview = modalEl.querySelector("#pvLoginPreview");
+          if (preview) {
+            preview.textContent = norm ? `Auth identity: ${loginIdToSyntheticEmail(norm)}` : "3–48 chars (a–z, 0–9, ., _, -)";
+          }
+        });
 
-        return () => {
-          oneTimePassword = '';
+        const pwInput = modalEl.querySelector("#pvCustomTempPw");
+        modalEl.querySelector("#btnTogglePvPw")?.addEventListener("click", (e) => {
+          const show = pwInput.type === "password";
+          pwInput.type = show ? "text" : "password";
+          e.target.textContent = show ? "Hide" : "Show";
+        });
+        modalEl.querySelector("#btnGenPvPw")?.addEventListener("click", () => {
+          pwInput.value = generateSecureTempPassword(14);
+          pwInput.type = "text";
+          modalEl.querySelector("#btnTogglePvPw").textContent = "Hide";
+        });
 
-          if (passwordInput) {
-            passwordInput.value = '';
-            passwordInput = null;
+        const clearModalSecrets = () => {
+          if (pwInput) pwInput.value = "";
+          if (resultBox) resultBox.innerHTML = "";
+          close();
+        };
+        modalEl.querySelector("#btnCancelProv")?.addEventListener("click", clearModalSecrets);
+
+        const queryOpStatus = async () => {
+          errBox.classList.add("hidden");
+          infoBox.classList.add("hidden");
+          const port = currentPort();
+          const loginId = normalizeLoginId(modalEl.querySelector("#pvLoginId")?.value);
+          const token = await (state.getIdToken ? state.getIdToken(true) : Promise.resolve(""));
+          if (!token) {
+            errBox.textContent = "Admin session token unavailable. Refresh or sign in again.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          try {
+            const resp = await fetch(
+              `${getLocalAdminBridgeUrl(port)}/operations/${encodeURIComponent(operationId)}?loginId=${encodeURIComponent(loginId)}`,
+              { headers: { Authorization: `Bearer ${token}` }, targetAddressSpace: "loopback" }
+            );
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data?.error || "Status check failed.");
+            if (data.found) {
+              infoBox.textContent = `Operation ${operationId}: State = ${data.state}${data.uid ? ` · UID = ${data.uid}` : ""}${data.statusSummary ? ` (${data.statusSummary})` : ""}.`;
+              infoBox.classList.remove("hidden");
+            } else {
+              infoBox.textContent = `Operation ${operationId} has not been created yet. You may safely retry provisioning.`;
+              infoBox.classList.remove("hidden");
+            }
+          } catch (err) {
+            errBox.textContent = formatBridgeError(err, "Unable to query operation status.");
+            errBox.classList.remove("hidden");
+          }
+        };
+        statusBtn?.addEventListener("click", queryOpStatus);
+
+        modalEl.querySelector("#provForm")?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          errBox.classList.add("hidden");
+          infoBox.classList.add("hidden");
+
+          if (!bridgeHealth.online || !bridgeHealth.adcReady) {
+            await checkBridgeHealth();
+            if (!bridgeHealth.online || !bridgeHealth.adcReady) return;
           }
 
-          const remainingPassword = modalEl.querySelector("#provOneTimePassword");
-          if (remainingPassword) { remainingPassword.value = ""; remainingPassword.removeAttribute("value"); }
+          const normLogin = normalizeLoginId(modalEl.querySelector("#pvLoginId").value);
+          const name = modalEl.querySelector("#pvName").value.trim();
+          const mobile = modalEl.querySelector("#pvMobile").value.replace(/\D/g, "");
+          const role = modalEl.querySelector("#pvRole").value;
+          const branchId = modalEl.querySelector("#pvBranch").value;
+          const branchObj = activeBranches.find((b) => b.id === branchId);
+          const designation = modalEl.querySelector("#pvDesig").value.trim();
+          const department = modalEl.querySelector("#pvDept").value.trim() || "Field Sales";
+          const reportsTo = modalEl.querySelector("#pvReportsTo").value.trim() || "Branch Manager";
+          const contactEmail = modalEl.querySelector("#pvContactEmail").value.trim();
+          const monthlyTarget = Number(modalEl.querySelector("#pvLeadTarget").value || 20);
+          const monthlyVolumeTarget = Number(modalEl.querySelector("#pvVolTarget").value || 5000000);
+          const tempPasswordExpiryHours = Number(modalEl.querySelector("#pvExpiryHours").value || 24);
+          const customTempPw = pwInput.value;
+          const confirmed = modalEl.querySelector("#pvConfirmCheck").checked;
 
-          modalEl.dataset.provisioningInFlight = 'false';
+          if (normLogin.length < 3 || normLogin.length > 48) {
+            errBox.textContent = "Login ID must be 3–48 valid characters.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          if (name.length < 2) {
+            errBox.textContent = "Employee full name is required (min 2 characters).";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          if (mobile.length < 10 || mobile.length > 15) {
+            errBox.textContent = "Enter a valid 10–15 digit mobile number.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          if (!branchObj) {
+            errBox.textContent = "Select an active Branch.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          if (designation.length < 2) {
+            errBox.textContent = "Designation is required.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+          if (customTempPw) {
+            const pwErr = validatePasswordStrength(customTempPw);
+            if (pwErr || customTempPw.length < 10) {
+              errBox.textContent = pwErr || "Custom temporary password must be at least 10 characters.";
+              errBox.classList.remove("hidden");
+              return;
+            }
+          }
+          if (!confirmed) {
+            errBox.textContent = "Tick the provisioning confirmation checkbox before proceeding.";
+            errBox.classList.remove("hidden");
+            return;
+          }
+
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Provisioning via Local Bridge...";
+
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), FLMS_BRIDGE_CONFIG.requestTimeoutMs);
+          try {
+            const idToken = await (state.getIdToken ? state.getIdToken(true) : Promise.resolve(""));
+            if (!idToken) throw Object.assign(new Error("Admin session expired. Sign in again."), { code: "UNAUTHENTICATED" });
+
+            const port = currentPort();
+            const resp = await fetch(`${getLocalAdminBridgeUrl(port)}/provision`, {
+              method: "POST",
+              targetAddressSpace: "loopback",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${idToken}`
+              },
+              body: JSON.stringify({
+                operationId,
+                projectId: FLMS_CONFIG.firebaseConfig.projectId,
+                databaseId: FLMS_CONFIG.databaseId,
+                productionConfirmed: true,
+                loginId: normLogin,
+                name,
+                mobile,
+                role,
+                designation,
+                department,
+                branchId: branchObj.id,
+                branchName: branchObj.name,
+                reportsTo,
+                contactEmail,
+                monthlyTarget,
+                monthlyVolumeTarget,
+                tempPassword: customTempPw || "",
+                tempPasswordExpiryHours
+              }),
+              signal: ctrl.signal
+            });
+
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data?.ok) {
+              const err = new Error(data?.error || `Provisioning failed (HTTP ${resp.status}).`);
+              err.code = data?.code;
+              throw err;
+            }
+
+            pwInput.value = "";
+            resultBox.classList.remove("hidden");
+            if (data.alreadyCompleted || !data.tempPassword) {
+              resultBox.innerHTML = `
+                <strong style="color:var(--brand-purple-dark);">Account Already Provisioned (Operation ${esc(data.operationId)})</strong>
+                <div style="font-size:12.5px;margin-top:6px;">Login ID: <code>${esc(data.loginId)}</code> · UID: <code>${esc(data.uid || "")}</code></div>
+                <div style="font-size:12px;color:var(--text-secondary);margin-top:6px;">${esc(data.oneTimePasswordNotice || "One-time temporary password was already issued and cannot be viewed again.")}</div>
+              `;
+            } else {
+              resultBox.innerHTML = `
+                <strong style="color:var(--brand-purple-dark);">Employee Provisioned Successfully — One-Time Credentials</strong>
+                <div style="font-size:12.5px;margin-top:6px;">
+                  Login ID: <strong><code>${esc(data.loginId)}</code></strong> · Role: <span class="badge ${esc(data.role)}">${esc(data.role)}</span> · Branch: <strong>${esc(data.branchName)}</strong>
+                </div>
+                <div class="once-secret-code">
+                  <span id="pvOnceSecretVal">${esc(data.tempPassword)}</span>
+                  <button id="btnCopyProvSecret" type="button" class="btn btn-orange btn-sm">Copy Credentials</button>
+                </div>
+                <div style="font-size:11.5px;color:var(--warn-fg);margin-top:8px;">
+                  Share this password securely with the employee immediately. It is not stored anywhere and will never be shown again once closed. Expires: ${esc(fmtTs(data.tempPasswordExpiresAtIso))}.
+                </div>
+              `;
+              resultBox.querySelector("#btnCopyProvSecret")?.addEventListener("click", async () => {
+                try {
+                  await navigator.clipboard.writeText(
+                    `FLMS Login ID: ${data.loginId}\nTemporary Password: ${data.tempPassword}\nNote: Change password immediately on first login.`
+                  );
+                  toast("Login ID & temporary password copied.");
+                } catch (_) {
+                  toast("Copy the temporary password shown above manually.");
+                }
+              });
+            }
+            submitBtn.textContent = "Provisioned";
+            toast(`Employee ${data.loginId} provisioned.`);
+          } catch (err) {
+            statusBtn?.classList.remove("hidden");
+            errBox.textContent = formatBridgeError(err, "Employee provisioning failed.");
+            errBox.classList.remove("hidden");
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Retry Provisioning";
+          } finally {
+            clearTimeout(timer);
+          }
+        });
+
+        // Chrome loopback permission must be requested through an explicit user action.
+        card.className = "bridge-status-card offline";
+        titleEl.textContent = "Ready to check Local Admin Bridge";
+        subEl.textContent = `Click Retry Check to connect to 127.0.0.1:${currentPort()}. Allow Apps on device if Chrome asks.`;
+        guideEl.classList.remove("hidden");
+        return () => {
+          if (pwInput) pwInput.value = "";
+          if (resultBox) resultBox.innerHTML = "";
         };
       }
     );
   });
+
 
   // Edit Employee Modal (with Owner-Protected Admin Privilege Governance)
   container.querySelectorAll(".btn-edit-emp").forEach((btn) => {
